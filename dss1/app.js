@@ -1,0 +1,602 @@
+// Omega DSS-1: the app. The faceplate is the owner's photo with its controls made to work (keys, sliders, keyboard,
+// joystick, the LCD drawn from the emulated display), the fold-out pages (PLUGIN-LAYOUT.md) hold the program
+// editor, sequencer, mixer, effects rack, random generator, disk drive, MIDI and setup.
+'use strict';
+const BUILD = 1;
+const $ = id => document.getElementById(id);
+let ctx = null, node = null, S = null, info = null, roms = null, inputOn = false;
+const send = m => node && node.port.postMessage(m);
+function toast(t, ms) { const e = $('toast'); e.textContent = t; e.style.display = 'block'; clearTimeout(toast.t); toast.t = setTimeout(() => e.style.display = 'none', ms || 2600); }
+
+// ------------------------------------------------------------------ files
+function pick(accept, multiple) {
+  return new Promise(ok => { const f = $('file'); f.accept = accept || ''; f.multiple = !!multiple; f.value = ''; f.onchange = () => ok([...f.files]); f.click(); });
+}
+function download(bytes, name, mime) {
+  if (window.AndroidDSS1) {
+    let bin = ''; for (let i = 0; i < bytes.length; i += 8192) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 8192));
+    toast('Saved to ' + AndroidDSS1.save(btoa(bin), name, mime || 'application/octet-stream'), 4000); return;
+  }
+  const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([bytes])); a.download = name; a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+}
+const DB = () => new Promise((ok, no) => { const r = indexedDB.open('omega-dss1', 1); r.onupgradeneeded = () => r.result.createObjectStore('s'); r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error); });
+async function dbPut(k, v) { try { const d = await DB(); d.transaction('s', 'readwrite').objectStore('s').put(v, k); } catch (e) { } }
+async function dbGet(k) { try { const d = await DB(); return await new Promise(ok => { const r = d.transaction('s').objectStore('s').get(k); r.onsuccess = () => ok(r.result); r.onerror = () => ok(null); }); } catch (e) { return null; } }
+
+// ------------------------------------------------------------------ ROMs: the owner's zip or the four files
+async function unzip(buf) {   // stored and deflated entries
+  const d = new Uint8Array(buf), out = {}, dv = new DataView(buf);
+  for (let p = 0; p + 30 < d.length;) {
+    if (dv.getUint32(p, true) !== 0x04034b50) { p++; continue; }
+    const method = dv.getUint16(p + 8, true), csize = dv.getUint32(p + 18, true), nl = dv.getUint16(p + 26, true), xl = dv.getUint16(p + 28, true);
+    const name = new TextDecoder().decode(d.subarray(p + 30, p + 30 + nl)), start = p + 30 + nl + xl;
+    const raw = d.subarray(start, start + csize);
+    if (method === 0) out[name] = raw.slice();
+    else if (method === 8) out[name] = new Uint8Array(await new Response(new Blob([raw]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).arrayBuffer());
+    p = start + csize;
+  }
+  return out;
+}
+// group the files by OS version: names 8602vv.ic15, 8603vv.ic19, 8604vv.ic18, 8605vv.ic12 (or anything with ic12/15/18/19)
+function romSets(files) {
+  const sets = {};
+  for (const [name, b] of Object.entries(files)) {
+    const n = name.toLowerCase().split('/').pop(), m = n.match(/ic(12|15|18|19)/); if (!m) continue;
+    const v = (n.match(/860\d(\d\d)/) || [0, 'xx'])[1];
+    (sets[v] ??= {})[m[1]] = b;
+  }
+  for (const v of Object.keys(sets)) { const s = sets[v]; if (!(s[12]?.length >= 8192 && s[15]?.length >= 16384 && s[18]?.length >= 32768 && s[19]?.length >= 32768)) delete sets[v]; }
+  return sets;
+}
+function packRoms(s) { const b = new Uint8Array(0x16000); b.set(s[19].subarray(0, 0x8000), 0); b.set(s[18].subarray(0, 0x8000), 0x8000); b.set(s[12].subarray(0, 0x2000), 0x10000); b.set(s[15].subarray(0, 0x4000), 0x12000); return b; }
+async function chooseRoms() {
+  const fs = await pick('.zip,.bin,.rom,.ic12,.ic15,.ic18,.ic19,*', true);
+  if (!fs.length) return;
+  const files = {};
+  for (const f of fs) { const b = await f.arrayBuffer(); if (/\.zip$/i.test(f.name) || new DataView(b).getUint32(0, true) === 0x04034b50) Object.assign(files, await unzip(b)); else files[f.name] = new Uint8Array(b); }
+  const sets = romSets(files), vs = Object.keys(sets).sort();
+  if (!vs.length) { toast('No complete DSS-1 ROM set (IC12, IC15, IC18, IC19) in those files', 5000); return; }
+  const all = {}; for (const v of vs) all[v] = packRoms(sets[v]);
+  await dbPut('roms', all);
+  const pickV = vs[vs.length - 1];
+  try { localStorage.dss1os = pickV; } catch (e) { }
+  roms = all; useRoms(pickV);
+  toast('Firmware loaded: OS ' + vs.map(v => v[0] + '.' + v[1]).join(', '), 3500);
+}
+function useRoms(v) {
+  if (!roms || !roms[v]) return;
+  try { localStorage.dss1os = v; } catch (e) { }
+  if (node) send({ t: 'roms', roms: roms[v].slice().buffer });
+  drawVers();
+}
+function drawVers() {
+  const el = $('uVers'); el.innerHTML = '';
+  if (!roms) return;
+  let cur = ''; try { cur = localStorage.dss1os || ''; } catch (e) { }
+  for (const v of Object.keys(roms).sort()) { const b = document.createElement('button'); b.textContent = 'OS ' + v[0] + '.' + v[1]; if (v === cur) b.className = 'on'; b.onclick = () => useRoms(v); el.appendChild(b); }
+}
+
+// ------------------------------------------------------------------ start
+async function start() {
+  $('start').style.display = 'none';
+  ctx = new (window.AudioContext || window.webkitAudioContext)({ latencyHint: 'interactive', sampleRate: 48000 });
+  await ctx.audioWorklet.addModule('worklet.js');
+  node = new AudioWorkletNode(ctx, 'dss1', { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [2] });
+  node.connect(ctx.destination);
+  node.port.onmessage = e => onMsg(e.data);
+  const wasm = await (await fetch('dss1.wasm')).arrayBuffer();
+  roms = await dbGet('roms');
+  let v = ''; try { v = localStorage.dss1os || ''; } catch (e) { }
+  if (roms && !roms[v]) v = Object.keys(roms).sort().pop();
+  let snap = null; try { if (localStorage.dss1keep !== '0') snap = await dbGet('snap'); } catch (e) { }
+  send({ t: 'wasm', bytes: wasm, roms: roms && roms[v] ? roms[v].slice().buffer : null, snap: snap && roms ? snap : null });
+  if (!roms) { Lay.show('setup'); toast('Load your DSS-1 ROMs (the zip, or IC12 IC15 IC18 IC19) in SETUP', 6000); }
+  drawVers();
+  setInterval(() => { if (roms && keep()) send({ t: 'save', why: 'auto' }); }, 8000);
+  addEventListener('pagehide', () => { if (roms && keep()) send({ t: 'save', why: 'auto' }); });
+}
+const keep = () => { try { return localStorage.dss1keep !== '0'; } catch (e) { return true; } };
+$('go').onclick = () => start().catch(e => { $('start').style.display = ''; $('startNote').textContent = 'Could not start audio: ' + e.message; });
+
+function onMsg(m) {
+  switch (m.t) {
+    case 'ready': info = m; $('uVer').textContent = roms ? m.version : 'no ROMs loaded'; buildRack(); send({ t: 'diskList' }); send({ t: 'rackDescribe' }); setTimeout(() => send({ t: 'readProgram' }), 9000); break;
+    case 'version': $('uVer').textContent = m.version; break;
+    case 'error': toast('Engine error: ' + m.msg, 8000); break;
+    case 'status': S = m; status(m); break;
+    case 'diskIn': toast(m.ok ? (m.name ? 'Disk in: ' + m.name : 'Disk ejected') : 'That is not a DSS-1 disk image', 3000); break;
+    case 'diskList': drawFiles(m); break;
+    case 'diskImage': if (m.bytes) download(m.bytes, (diskName || 'dss1-disk') + (m.hfe ? '.hfe' : '.img')); else toast('No disk in the drive'); break;
+    case 'rackDescribed': rackDesc[m.slot] = m; drawRackSlot(m.slot); break;
+    case 'midiFile': download(m.bytes, 'dss1-' + (midiSong ? 'song' : 'pattern') + '.mid', 'audio/midi'); break;
+    case 'midiImported': toast(m.r ? `MIDI file in: ${m.r} pattern${m.r > 1 ? 's' : ''} (and a song)` : 'No notes in that MIDI file', 3500); break;
+    case 'syx': if (m.bytes.length) download(m.bytes, 'dss1-dump.syx', 'application/octet-stream'); else toast('The DSS-1 has not sent any SysEx yet: ask it with the buttons above'); break;
+    case 'saved': if (m.bytes) { if (m.why === 'file') download(m.bytes, 'omega-dss1.dss1mem'); else dbPut('snap', m.bytes); } break;
+    case 'loaded': toast(m.ok ? 'Memory file loaded' : 'Not an Omega DSS-1 memory file'); break;
+  }
+}
+
+// ------------------------------------------------------------------ the faceplate
+// positions in the photo (fractions of its width / height, measured on the 4116 x 1520 original)
+// (faceplate.jpg is that photo cropped to the machine: 4056 x 1480 from 30, 20)
+const X0 = 30, Y0 = 20, PW = 4056, PH = 1480;
+const R = (x0, y0, x1, y1) => [(x0 - X0) / PW, (y0 - Y0) / PH, (x1 - x0) / PW, (y1 - y0) / PH];
+// panel switch matrix codes (column * 8 + row, read by CPU 1 through the 8255) and their places
+const PANEL = [
+  [0, 'DATA ENTRY A ▲', R(1495, 640, 1562, 675)], [1, 'DATA ENTRY A ▼', R(1495, 710, 1562, 745)],
+  [2, 'DATA ENTRY B ▲', R(1783, 640, 1850, 675)], [3, 'DATA ENTRY B ▼', R(1783, 710, 1850, 745)],
+  [8, 'DEL/CANCEL', R(1938, 640, 2002, 675)], [9, '7', R(2033, 640, 2093, 675)], [10, '8', R(2095, 640, 2157, 675)], [11, '9', R(2159, 640, 2222, 675)],
+  [16, 'COMPARE', R(1938, 712, 2002, 745)], [17, '4', R(2033, 712, 2093, 745)], [18, '5', R(2095, 712, 2157, 745)], [19, '6', R(2159, 712, 2222, 745)],
+  [24, '0', R(1938, 780, 2002, 815)], [25, '1', R(2033, 780, 2093, 815)], [26, '2', R(2095, 780, 2157, 815)], [27, '3', R(2159, 780, 2222, 815)],
+  [12, 'ENTER', R(2346, 640, 2410, 675)], [20, '◀ NO', R(2315, 780, 2376, 815)], [22, 'YES ▶', R(2378, 780, 2440, 815)],
+  [13, 'SAMPLE', R(2533, 499, 2603, 533)], [14, 'EDIT SAMPLE', R(2533, 570, 2603, 603)], [15, 'CREATE WAVEFORM', R(2533, 640, 2603, 674)],
+  [21, 'MULTI SOUND', R(2533, 712, 2603, 744)], [28, 'MIDI', R(2533, 781, 2603, 815)],
+  [31, 'SYSTEM', R(3104, 495, 3175, 531)], [30, 'DISK UTILITY', R(3104, 568, 3175, 603)], [29, 'PROGRAM PARAMETER', R(3104, 639, 3175, 674)],
+];
+// LEDs (CPU 1's LED byte): column-1 mode keys when bit 6 is set, column-2 keys when bit 7 is set
+const LED = { 13: [0x40, 0x10], 14: [0x40, 0x08], 15: [0x40, 0x04], 21: [0x40, 0x02], 28: [0x40, 0x01], 29: [0x80, 0x04], 30: [0x80, 0x02], 31: [0x80, 0x01] };
+const SLIDERS = [['vol', R(1020, 600, 1080, 790)], ['tune', R(1202, 600, 1262, 790), 2], ['a', R(1388, 600, 1448, 790), 3], ['b', R(1678, 600, 1738, 790), 4]];
+const LCDR = R(1940, 506, 2232, 570), KB = R(963, 976, 3962, 1480), JOY = R(213, 1140, 383, 1310), SLOT = R(440, 1380, 900, 1490);
+const face = $('face'), hot = {};
+function place(el, r) { Object.assign(el.style, { left: r[0] * 100 + '%', top: r[1] * 100 + '%', width: r[2] * 100 + '%', height: r[3] * 100 + '%' }); }
+for (const [k, name, r] of PANEL) {
+  const b = document.createElement('div'); b.className = 'hot'; b.title = name; place(b, r); face.appendChild(b); hot[k] = b;
+  const up = () => { b.classList.remove('down'); send({ t: 'panel', k, d: 0 }); };
+  b.addEventListener('pointerdown', e => { e.preventDefault(); b.setPointerCapture(e.pointerId); b.classList.add('down'); send({ t: 'panel', k, d: 1 }); });
+  b.addEventListener('pointerup', up); b.addEventListener('pointercancel', up);
+}
+const slider = {};
+let sliderVals = { vol: 0.8, tune: 0.5, a: 0.5, b: 0.5 };
+try { Object.assign(sliderVals, JSON.parse(localStorage.dss1sliders || '{}')); } catch (e) { }
+function setSlider(id, v) {
+  v = Math.max(0, Math.min(1, v)); sliderVals[id] = v;
+  const s = SLIDERS.find(x => x[0] === id); slider[id].firstChild.style.top = ((1 - v) * 86) + '%';
+  if (id === 'vol') send({ t: 'mix', v: 8, w: 0, x: v * v * 1.2 }); else send({ t: 'analog', ch: s[2], v });
+  try { localStorage.dss1sliders = JSON.stringify(sliderVals); } catch (e) { }
+}
+for (const [id, r] of SLIDERS) {
+  const el = document.createElement('div'); el.className = 'slider'; el.title = { vol: 'MASTER VOLUME', tune: 'MASTER TUNE', a: 'DATA ENTRY A', b: 'DATA ENTRY B' }[id];
+  place(el, r); el.appendChild(document.createElement('i')); face.appendChild(el); slider[id] = el;
+  let y0 = 0, v0 = 0;
+  el.addEventListener('pointerdown', e => { e.preventDefault(); el.setPointerCapture(e.pointerId); y0 = e.clientY; v0 = sliderVals[id]; });
+  el.addEventListener('pointermove', e => { if (!el.hasPointerCapture(e.pointerId)) return; setSlider(id, v0 - (e.clientY - y0) / el.getBoundingClientRect().height); });
+  el.addEventListener('dblclick', () => setSlider(id, id === 'vol' ? 0.8 : 0.5));
+}
+// the keyboard: 61 keys C2..C7 (keys 0..60 = MIDI 36..96), white keys from the photo, black keys on top
+const WHITE = [0, 2, 4, 5, 7, 9, 11], keyEl = [];
+(function () {
+  const kb = document.createElement('div'); place(kb, KB); kb.style.position = 'absolute'; kb.style.touchAction = 'none'; face.appendChild(kb);
+  const nW = 36, ww = 100 / nW;
+  let w = 0;
+  for (let k = 0; k <= 60; k++) {
+    const pc = k % 12, isW = WHITE.includes(pc), el = document.createElement('div');
+    if (isW) { el.className = 'wkey'; Object.assign(el.style, { left: w * ww + '%', width: ww + '%', top: '0', height: '100%' }); w++; }
+    else { el.className = 'bkey'; Object.assign(el.style, { left: (w * ww - ww * 0.3) + '%', width: ww * 0.6 + '%', top: '0', height: '62%', zIndex: 2 }); }
+    el.dataset.k = k; kb.appendChild(el); keyEl[k] = el;
+  }
+  const active = new Map();   // pointer -> key
+  const keyAt = (x, y) => { const el = document.elementFromPoint(x, y); return el && el.dataset && el.dataset.k !== undefined && kb.contains(el) ? +el.dataset.k : -1; };
+  const velFrom = (e, k) => { const r = keyEl[k].getBoundingClientRect(); const f = (e.clientY - r.top) / r.height; return Math.max(20, Math.min(127, Math.round(40 + f * 100))); };
+  const down = (id, k, e) => { if (k < 0) return; active.set(id, k); keyEl[k].classList.add('down'); send({ t: 'key', k, v: velFrom(e, k), d: 1 }); };
+  const up = id => { const k = active.get(id); if (k === undefined) return; active.delete(id); keyEl[k].classList.remove('down'); send({ t: 'key', k, d: 0 }); };
+  kb.addEventListener('pointerdown', e => { e.preventDefault(); kb.setPointerCapture(e.pointerId); down(e.pointerId, keyAt(e.clientX, e.clientY), e); });
+  kb.addEventListener('pointermove', e => { if (!active.has(e.pointerId)) return; const k = keyAt(e.clientX, e.clientY); if (k >= 0 && k !== active.get(e.pointerId)) { up(e.pointerId); down(e.pointerId, k, e); } });
+  kb.addEventListener('pointerup', e => up(e.pointerId)); kb.addEventListener('pointercancel', e => up(e.pointerId));
+})();
+// the joystick: X bends pitch (ADC 0), +Y is OSC MG, -Y is VCF MG (ADC 1); it springs back
+(function () {
+  const j = $('joy') || document.createElement('div'); j.id = 'joy'; place(j, JOY); j.appendChild(document.createElement('i')); face.appendChild(j);
+  const setp = (x, y) => { j.firstChild.style.transform = `translate(${x * 60}%, ${-y * 60}%)`; send({ t: 'analog', ch: 0, v: 0.5 + x / 2 }); send({ t: 'analog', ch: 1, v: 0.5 + y / 2 }); };
+  j.addEventListener('pointerdown', e => { e.preventDefault(); j.setPointerCapture(e.pointerId); });
+  j.addEventListener('pointermove', e => { if (!j.hasPointerCapture(e.pointerId)) return; const r = j.getBoundingClientRect(); setp(Math.max(-1, Math.min(1, (e.clientX - r.left) / r.width * 2 - 1)), Math.max(-1, Math.min(1, 1 - (e.clientY - r.top) / r.height * 2))); });
+  const rel = () => setp(0, 0); j.addEventListener('pointerup', rel); j.addEventListener('pointercancel', rel);
+})();
+// the disk slot: a tap opens the DISK page
+const slot = document.createElement('div'); slot.id = 'slot'; slot.title = 'Disk drive'; place(slot, SLOT); face.appendChild(slot); slot.onclick = () => Lay.show('disk');
+// the LCD
+const lcdc = $('lcdc'); place(lcdc, LCDR);
+const FONT = [0,0,0,0,0,0,0,0,4,4,4,4,0,0,4,0,10,10,10,0,0,0,0,0,10,10,31,10,31,10,10,0,4,15,20,14,5,30,4,0,24,25,2,4,8,19,3,0,12,18,20,8,21,18,13,0,12,4,8,0,0,0,0,0,2,4,8,8,8,4,2,0,8,4,2,2,2,4,8,0,0,4,21,14,21,4,0,0,0,4,4,31,4,4,0,0,0,0,0,0,12,4,8,0,0,0,0,31,0,0,0,0,0,0,0,0,0,12,12,0,0,1,2,4,8,16,0,0,14,17,19,21,25,17,14,0,4,12,4,4,4,4,14,0,14,17,1,2,4,8,31,0,31,2,4,2,1,17,14,0,2,6,10,18,31,2,2,0,31,16,30,1,1,17,14,0,6,8,16,30,17,17,14,0,31,1,2,4,8,8,8,0,14,17,17,14,17,17,14,0,14,17,17,15,1,2,12,0,0,12,12,0,12,12,0,0,0,12,12,0,12,4,8,0,2,4,8,16,8,4,2,0,0,0,31,0,31,0,0,0,8,4,2,1,2,4,8,0,14,17,1,2,4,0,4,0,14,17,1,13,21,21,14,0,14,17,17,17,31,17,17,0,30,17,17,30,17,17,30,0,14,17,16,16,16,17,14,0,28,18,17,17,17,18,28,0,31,16,16,30,16,16,31,0,31,16,16,30,16,16,16,0,14,17,16,23,17,17,15,0,17,17,17,31,17,17,17,0,14,4,4,4,4,4,14,0,7,2,2,2,2,18,12,0,17,18,20,24,20,18,17,0,16,16,16,16,16,16,31,0,17,27,21,21,17,17,17,0,17,17,25,21,19,17,17,0,14,17,17,17,17,17,14,0,30,17,17,30,16,16,16,0,14,17,17,17,21,18,13,0,30,17,17,30,20,18,17,0,15,16,16,14,1,1,30,0,31,4,4,4,4,4,4,0,17,17,17,17,17,17,14,0,17,17,17,17,17,10,4,0,17,17,17,21,21,21,10,0,17,17,10,4,10,17,17,0,17,17,17,10,4,4,4,0,31,1,2,4,8,16,31,0,14,8,8,8,8,8,14,0,17,10,31,4,31,4,4,0,14,2,2,2,2,2,14,0,4,10,17,0,0,0,0,0,0,0,0,0,0,0,31,0,8,4,2,0,0,0,0,0,0,0,14,1,15,17,15,0,16,16,22,25,17,17,30,0,0,0,14,16,16,17,14,0,1,1,13,19,17,17,15,0,0,0,14,17,31,16,14,0,6,9,8,28,8,8,8,0,0,15,17,17,15,1,14,0,16,16,22,25,17,17,17,0,4,0,12,4,4,4,14,0,2,0,6,2,2,18,12,0,16,16,18,20,24,20,18,0,12,4,4,4,4,4,14,0,0,0,26,21,21,17,17,0,0,0,22,25,17,17,17,0,0,0,14,17,17,17,14,0,0,0,30,17,30,16,16,0,0,0,13,19,15,1,1,0,0,0,22,25,16,16,16,0,0,0,14,16,14,1,30,0,8,8,28,8,8,9,6,0,0,0,17,17,17,19,13,0,0,0,17,17,17,10,4,0,0,0,17,21,21,21,10,0,0,0,17,10,4,10,17,0,0,0,17,17,15,1,14,0,0,0,31,2,4,8,31,0,2,4,4,8,4,4,2,0,4,4,4,4,4,4,4,0,8,4,4,2,4,4,8,0,0,4,2,31,2,4,0,0,0,4,8,31,8,4,0,0];   // the LCD's 5 x 8 glyphs, 0x20..0x7F (from core/lcd.h)
+let lastLcd = '';
+function drawLcdTo(cv, text, cur, cg) {
+  const W = 20 * 6 + 1, H = 2 * 9 + 1;
+  if (cv.width !== W * 4) { cv.width = W * 4; cv.height = H * 4; }
+  const g = cv.getContext('2d'); g.fillStyle = '#9fd7cf'; g.fillRect(0, 0, cv.width, cv.height);
+  for (let i = 0; i < 40; i++) {
+    const c = text.charCodeAt(i) || 32, x0 = (i % 20) * 6 + 1, y0 = Math.floor(i / 20) * 9 + 1;
+    for (let r = 0; r < 8; r++) {
+      let bits = c < 8 ? (cg[(c & 7) * 8 + r] | 0) : (c >= 32 && c < 128 ? FONT[(c - 32) * 8 + r] : (c >= 0xA0 ? 0x1F * (r === 7 ? 0 : 0) : 0));
+      if (i === cur && r === 7) bits = 31;
+      for (let b = 0; b < 5; b++) { g.fillStyle = bits & (16 >> b) ? '#1c3a40' : '#8cc8bf'; g.fillRect((x0 + b) * 4, (y0 + r) * 4, 3.6, 3.6); }
+    }
+  }
+}
+function drawLcd() { if (!S) return; drawLcdTo(lcdc, S.lcd, S.cur, S.cg); }
+
+// ------------------------------------------------------------------ status from the machine
+let lastProgSeq = -1, prog = null, midiOuts = [];
+function status(m) {
+  const key = m.lcd + m.cur + m.cg.join();
+  if (key !== lastLcd) { lastLcd = key; drawLcd(); const p = $('plcd'); if (p) p.textContent = m.lcd.slice(0, 20) + '\n' + m.lcd.slice(20); }
+  for (const [k, [g, b]] of Object.entries(LED)) hot[k].classList.toggle('lit', (m.leds & g) !== 0 && (m.leds & b) !== 0);
+  slot.classList.toggle('has', m.disk > 0); slot.classList.toggle('busy', !!m.busy);
+  if (m.prog) { prog = m.prog; drawParams(); drawDdl(); }
+  if (m.midiOut && midiOuts.length) for (const o of midiOuts) try { o.send(m.midiOut); } catch (e) { }
+  const v = Lay.view;
+  if (v === 'mixer') drawMeters(); if (v === 'seq') drawSeqLive(); if (v === 'fx') drawRackPeaks();
+  $('xInfo').textContent = m.sxPending ? `sending… (${m.sxPending} left)` : `loads completed ${m.sxOk}, errors ${m.sxErr}`;
+  const d = $('dStatus'); d.textContent = m.disk ? (diskName || 'disk') + (m.disk & 2 ? ' (changed: save it to keep it)' : '') + (m.busy ? ' — drive busy' : '') : 'no disk in the drive';
+}
+let onLayout = pg => { if (S) drawLcd(); };
+
+// ------------------------------------------------------------------ portrait panel: the LCD and every key, big
+(function () {
+  const g = $('pkeys');
+  const order = [31, 30, 29, 13, 14, 15, 21, 28, 0, 1, 2, 3, 8, 9, 10, 11, 16, 17, 18, 19, 24, 25, 26, 27, 12, 20, 22];
+  for (const k of order) {
+    const [, name] = PANEL.find(p => p[0] === k), b = document.createElement('button'); b.textContent = name.replace('DATA ENTRY ', ''); Object.assign(b.style, { minHeight: '40px', padding: '2px', fontSize: '12px', overflow: 'hidden' });
+    b.addEventListener('pointerdown', e => { e.preventDefault(); send({ t: 'panel', k, d: 1 }); });
+    const up = () => send({ t: 'panel', k, d: 0 }); b.addEventListener('pointerup', up); b.addEventListener('pointercancel', up);
+    g.appendChild(b);
+  }
+})();
+
+// ------------------------------------------------------------------ PROGRAM: every parameter (service manual's map)
+// [param no, offset, F code, name, min, max, labels or formatter]
+const PARAMS = [
+  ['OSC'], [63, 65, 'F11', 'OSC 1 octave', 0, 2, ["16'", "8'", "4'"]], [64, 66, 'F11', 'OSC 2 octave', 0, 2, ["16'", "8'", "4'"]],
+  [58, 60, 'F12', 'OSC 1 multisound', 0, 15, v => 'M.SOUND ' + (v + 1)], [59, 61, 'F13', 'OSC 2 multisound', 0, 15, v => 'M.SOUND ' + (v + 1)],
+  [0, 0, 'F14', 'OSC 1 mix ratio', 0, 100, v => v + '%'], [1, 1, 'F14', 'OSC 2 mix ratio', 0, 100, v => v + '%'],
+  [65, 67, 'F15', 'OSC 2 detune', 0, 63], [66, 68, 'F15', 'OSC 2 interval', 0, 11], [61, 63, 'F16', 'Sync', 0, 1, ['OFF', 'ON']],
+  [62, 64, 'F16', 'D/A resolution', 0, 4, ['6 bit', '7 bit', '8 bit', '10 bit', '12 bit']],
+  [67, 69, 'F17', 'OSC MG select', 0, 3, ['OFF', 'OSC1', 'OSC2', 'BOTH']], [68, 70, 'F17', 'OSC MG frequency', 0, 31], [69, 71, 'F17', 'OSC MG intensity', 0, 15], [70, 72, 'F17', 'OSC MG delay', 0, 15],
+  [71, 73, 'F18', 'Auto bend select', 0, 3, ['OFF', 'OSC1', 'OSC2', 'BOTH']], [72, 74, 'F18', 'Auto bend polarity', 0, 1, ['DOWN', 'UP']], [73, 75, 'F19', 'Auto bend time', 0, 31], [2, 2, 'F19', 'Auto bend intensity', 0, 127],
+  [3, 3, 'F21', 'Noise level', 0, 63],
+  ['VCF'], [4, 4, 'F31', 'VCF mode', 0, 1, ['12 dB', '24 dB']], [5, 5, 'F31', 'VCF EG polarity', 0, 1, ['−', '+']], [6, 6, 'F32', 'Cutoff', 0, 127], [7, 7, 'F32', 'EG intensity', 0, 63],
+  [8, 8, 'F33', 'Resonance', 0, 63], [9, 9, 'F33', 'Keyboard track', 0, 63], [10, 10, 'F34', 'VCF MG frequency', 0, 63], [11, 11, 'F34', 'VCF MG delay', 0, 63], [12, 12, 'F34', 'VCF MG intensity', 0, 63],
+  [13, 13, 'F35', 'VCF EG attack', 0, 63], [14, 14, 'F35', 'VCF EG decay', 0, 63], [15, 15, 'F35', 'VCF EG break point', 0, 63], [16, 16, 'F35', 'VCF EG slope', 0, 63], [17, 17, 'F35', 'VCF EG sustain', 0, 63], [18, 18, 'F35', 'VCF EG release', 0, 63],
+  ['VCA'], [20, 20, 'F36', 'Total level', 0, 63], [19, 19, 'F37', 'VCA decay key track', 0, 127, v => v < 64 ? '+' + v : '−' + (v - 64)],
+  [21, 21, 'F38', 'VCA EG attack', 0, 63], [22, 22, 'F38', 'VCA EG decay', 0, 63], [23, 23, 'F38', 'VCA EG break point', 0, 63], [24, 24, 'F38', 'VCA EG slope', 0, 63], [25, 25, 'F38', 'VCA EG sustain', 0, 63], [26, 26, 'F38', 'VCA EG release', 0, 63],
+  ['VELOCITY / AFTER TOUCH'], [27, 27, 'F41', 'Vel → auto bend', 0, 63], [28, 28, 'F42', 'Vel → cutoff', 0, 63], [29, 29, 'F43', 'Vel → VCF attack', 0, 63], [30, 30, 'F43', 'Vel → VCF decay', 0, 63], [31, 31, 'F43', 'Vel → VCF slope', 0, 63],
+  [32, 32, 'F44', 'Vel → VCA level', 0, 63], [33, 33, 'F45', 'Vel → VCA attack', 0, 63], [34, 34, 'F45', 'Vel → VCA decay', 0, 63], [35, 35, 'F45', 'Vel → VCA slope', 0, 63], [75, 77, 'F46', 'Vel → OSC change', 0, 31],
+  [36, 36, 'F51', 'AT → OSC MG', 0, 15], [37, 37, 'F52', 'AT → VCF', 0, 15], [38, 38, 'F52', 'AT VCF target', 0, 1, ['MG', 'CUTOFF']], [39, 39, 'F53', 'AT → VCA level', 0, 15],
+  ['JOYSTICK / KEYS'], [40, 40, 'F61', 'Bend range', 0, 12], [41, 41, 'F62', 'Joystick VCF sweep', 0, 1, ['OFF', 'ON']], [76, 78, 'F63', 'Key assign', 0, 2, ['POLY 2', 'POLY 1', 'UNISON']],
+  [77, 79, 'F64', 'Unison voices', 0, 3, ['2', '4', '6', '8']], [74, 76, 'F64', 'Unison detune', 0, 7, v => v + 1],
+  ['EQ / DDL'], [42, 42, 'F65', 'EQ treble', 0, 12, v => (v - 4 > 0 ? '+' : '') + (v - 4)], [43, 43, 'F65', 'EQ bass', 0, 12, v => (v - 4 > 0 ? '+' : '') + (v - 4)],
+  [44, 44, 'F71', 'DDL MG-A frequency', 0, 63], [45, 45, 'F71', 'DDL MG-B frequency', 0, 63],
+  [46, 46, 'F81', 'DDL-1 time', 0, 500, v => v + ' ms'], [47, 48, 'F82', 'DDL-1 feedback', 0, 15], [48, 49, 'F83', 'DDL-1 effect level', 0, 15], [49, 50, 'F84', 'DDL-1 MG-A', 0, 63], [50, 51, 'F84', 'DDL-1 MG-B', 0, 63],
+  [51, 52, 'F91', 'DDL-2 input', 0, 1, ['DIRECT', 'DDL-1']], [52, 53, 'F92', 'DDL-2 time', 0, 500, v => v + ' ms'], [53, 55, 'F93', 'DDL-2 feedback', 0, 15], [54, 56, 'F94', 'DDL-2 effect level', 0, 15],
+  [55, 57, 'F95', 'DDL-2 MG-A', 0, 63], [56, 58, 'F95', 'DDL-2 MG-B', 0, 63], [57, 59, 'F96', 'DDL-2 mod invert', 0, 1, ['NORMAL', 'INVERT']],
+];
+const pval = (p, off) => (p[0] === 46 || p[0] === 52) ? (prog[off] | (prog[off + 1] << 7)) : prog[off];
+const pfmt = (p, v) => typeof p[6] === 'function' ? p[6](v) : Array.isArray(p[6]) ? (p[6][v] ?? v) : String(v);
+const pEls = {};
+(function buildParams() {
+  const box = $('params'); let sec = null;
+  for (const p of PARAMS) {
+    if (p.length === 1) { sec = document.createElement('section'); sec.className = 'two'; sec.setAttribute('data-split', ''); sec.innerHTML = `<h3>${p[0]}</h3>`; box.appendChild(sec); continue; }
+    const row = document.createElement('div'); row.className = 'prow';
+    row.innerHTML = `<span class="fn">${p[2]}</span><span class="nm">${p[3]}</span><span class="val">–</span><button>−</button><button>+</button>`;
+    const valEl = row.children[2];
+    const step = d => { if (!prog) return; let v = pval(p, p[1]) + d * (p[5] > 100 ? 10 : 1); v = Math.max(p[4], Math.min(p[5], v)); setParam(p, v); };
+    let rep = 0;
+    for (const [b, d] of [[row.children[3], -1], [row.children[4], 1]]) {
+      b.addEventListener('pointerdown', e => { e.preventDefault(); step(d); clearInterval(rep); const t0 = Date.now(); rep = setInterval(() => { if (Date.now() - t0 > 350) step(d); }, 90); });
+      const stop = () => clearInterval(rep); b.addEventListener('pointerup', stop); b.addEventListener('pointercancel', stop); b.addEventListener('pointerleave', stop);
+    }
+    pEls[p[0]] = valEl; sec.appendChild(row);
+  }
+})();
+function setParam(p, v) {
+  if (p[0] === 46 || p[0] === 52) { prog[p[1]] = v & 0x7F; prog[p[1] + 1] = v >> 7; } else prog[p[1]] = v;
+  if (p[0] === 0) prog[1] = 100 - v; if (p[0] === 1) prog[0] = 100 - v;   // OSC1 + OSC2 = 100
+  send({ t: 'param', n: p[0], v });
+  if (p[0] === 0) send({ t: 'param', n: 1, v: 100 - v }); if (p[0] === 1) send({ t: 'param', n: 0, v: 100 - v });
+  drawParams(); drawDdl();
+}
+function drawParams() { if (!prog) return; for (const p of PARAMS) if (p.length > 1) pEls[p[0]].textContent = pfmt(p, pval(p, p[1])); $('pInfo').textContent = 'edit buffer read from the DSS-1'; }
+$('pRead').onclick = () => send({ t: 'readProgram' });
+$('pRand').onclick = () => rollSound();
+$('pSendName').onclick = () => { if (!prog) return; const n = ($('pName').value.toUpperCase() + '        ').slice(0, 8).replace(/["*?]/g, ' '); const b = [0xF0, 0x42, 0x30 | chan, 0x0B, 0x40, ...prog, ...[...n].map(c => c.charCodeAt(0) & 0x7F), 0xF7]; send({ t: 'sysex', bytes: new Uint8Array(b) }); toast('Name sent to the edit buffer'); };
+$('pWrite').onclick = () => { const n = Math.max(1, Math.min(32, +$('pWriteNo').value || 1)); send({ t: 'request', fn: 0x11, arg: n - 1 }); toast('Written to P' + String(n).padStart(2, '0') + ' of the current system'); };
+
+// ------------------------------------------------------------------ RANDOM
+let undoProg = null;
+function rollSound() { if (prog) undoProg = prog.slice(); send({ t: 'random', seed: (Math.random() * 2 ** 31) | 1, nms: 16 }); setTimeout(() => send({ t: 'readProgram' }), 600); toast('🎲 new sound'); }
+function rollFx() { if (prog) undoProg = prog.slice(); send({ t: 'randomFx', seed: (Math.random() * 2 ** 31) | 1 }); setTimeout(() => send({ t: 'readProgram' }), 600); toast('🎲 new effects'); }
+$('rSound').onclick = rollSound; $('rFx').onclick = rollFx; $('fxRand').onclick = rollFx;
+$('rBoth').onclick = () => { rollSound(); setTimeout(rollFx, 400); };
+$('rUndo').onclick = () => { if (!undoProg) return; send({ t: 'sysex', bytes: new Uint8Array([0xF0, 0x42, 0x30 | chan, 0x0B, 0x40, ...undoProg, 0xF7]) }); setTimeout(() => send({ t: 'readProgram' }), 500); };
+$('rWrite').onclick = () => { const n = Math.max(1, Math.min(32, +$('rWriteNo').value || 32)); send({ t: 'request', fn: 0x11, arg: n - 1 }); toast('Written to P' + String(n).padStart(2, '0')); };
+
+// ------------------------------------------------------------------ MIXER: a strip per voice, and the master
+const mixEls = [];
+function knob(label, get, set, min, max, fmt, def) {
+  const w = document.createElement('div'); w.style.textAlign = 'center';
+  w.innerHTML = `<div class="kv">${label}</div><div class="mknob"><i></i></div><div class="kv">0</div>`;
+  const k = w.children[1], v = w.children[2];
+  const draw = () => { const x = get(); k.firstChild.style.transform = `rotate(${-135 + 270 * (x - min) / (max - min)}deg)`; v.textContent = fmt(x); };
+  let y0 = 0, x0 = 0;
+  k.addEventListener('pointerdown', e => { e.preventDefault(); k.setPointerCapture(e.pointerId); y0 = e.clientY; x0 = get(); });
+  k.addEventListener('pointermove', e => { if (!k.hasPointerCapture(e.pointerId)) return; set(Math.max(min, Math.min(max, x0 - (e.clientY - y0) / 120 * (max - min)))); draw(); });
+  k.addEventListener('dblclick', () => { set(def); draw(); });
+  w.draw = draw; return w;
+}
+function fader(get, set) {
+  const f = document.createElement('div'); f.className = 'fader'; f.innerHTML = '<i></i>';
+  const draw = () => { f.firstChild.style.top = `calc(${(1 - get() / 1.25) * 100}% - 7px)`; };
+  f.addEventListener('pointerdown', e => { e.preventDefault(); f.setPointerCapture(e.pointerId); mv(e); });
+  const mv = e => { const r = f.getBoundingClientRect(); set(Math.max(0, Math.min(1.25, (1 - (e.clientY - r.top) / r.height) * 1.25))); draw(); };
+  f.addEventListener('pointermove', e => { if (f.hasPointerCapture(e.pointerId)) mv(e); });
+  f.addEventListener('dblclick', () => { set(0.8); draw(); });
+  f.draw = draw; return f;
+}
+const mix = Array.from({ length: 9 }, (_, v) => v < 8 ? { vol: 0.8, pan: (v - 3.5) / 3.5 * 0.6, rev: 0.15, dly: 0, mute: 0, solo: 0 } : { vol: 0.85, fx: 1, rack: 0.8, on: 1 });
+function buildConsole() {
+  const c = $('console'); c.innerHTML = '';
+  for (let v = 0; v < 9; v++) {
+    const st = document.createElement('div'); st.className = 'strip'; const m = mix[v];
+    if (v < 8) {
+      st.innerHTML = `<div class="lbl">VOICE<br>${v + 1}</div>`;
+      const row = document.createElement('div'); row.className = 'row'; row.style.margin = '0';
+      for (const [t, w] of [['M', 4], ['S', 5]]) { const b = document.createElement('button'); b.textContent = t; const key = w === 4 ? 'mute' : 'solo'; b.onclick = () => { m[key] = m[key] ? 0 : 1; b.classList.toggle('on', !!m[key]); send({ t: 'mix', v, w, x: m[key] }); }; row.appendChild(b); }
+      st.appendChild(row);
+      for (const [t, key, w, mn, mx, fmt, def] of [['PAN', 'pan', 1, -1, 1, x => x < -0.05 ? 'L' + Math.round(-x * 50) : x > 0.05 ? 'R' + Math.round(x * 50) : 'C', 0], ['REV', 'rev', 2, 0, 1, x => Math.round(x * 100), 0.15], ['DLY', 'dly', 3, 0, 1, x => Math.round(x * 100), 0]])
+        st.appendChild(knob(t, () => m[key], x => { m[key] = x; send({ t: 'mix', v, w, x }); }, mn, mx, fmt, def));
+      const fw = document.createElement('div'); fw.className = 'fwrap';
+      const f = fader(() => m.vol, x => { m.vol = x; send({ t: 'mix', v, w: 0, x }); });
+      const mt = document.createElement('div'); mt.className = 'meter'; mt.innerHTML = '<i></i>';
+      fw.append(f, mt); st.appendChild(fw); mixEls[v] = { f, mt };
+    } else {
+      st.innerHTML = '<div class="lbl">MASTER</div>';
+      const b = document.createElement('button'); b.textContent = 'MIXER IN'; b.className = m.on ? 'on' : ''; b.onclick = () => { m.on = m.on ? 0 : 1; b.classList.toggle('on', !!m.on); send({ t: 'mix', v: 8, w: 3, x: m.on }); }; st.appendChild(b);
+      st.appendChild(knob('DDL', () => m.fx, x => { m.fx = x; send({ t: 'mix', v: 8, w: 1, x }); }, 0, 1.5, x => Math.round(x * 100), 1));
+      st.appendChild(knob('RACK', () => m.rack, x => { m.rack = x; send({ t: 'mix', v: 8, w: 2, x }); }, 0, 1.5, x => Math.round(x * 100), 0.8));
+      const fw = document.createElement('div'); fw.className = 'fwrap';
+      const f = fader(() => m.vol, x => { m.vol = x; send({ t: 'mix', v: 8, w: 0, x }); });
+      const a = document.createElement('div'); a.className = 'meter'; a.innerHTML = '<i></i>'; const b2 = document.createElement('div'); b2.className = 'meter'; b2.innerHTML = '<i></i>';
+      fw.append(f, a, b2); st.appendChild(fw); mixEls[8] = { f, mt: a, mt2: b2 };
+    }
+    c.appendChild(st);
+  }
+  requestAnimationFrame(() => { for (const e of mixEls) e.f.draw(); c.querySelectorAll('.mknob').forEach(k => k.parentNode.draw && k.parentNode.draw()); });
+}
+buildConsole();
+const lvl = x => Math.max(0, Math.min(100, (Math.log10(Math.max(x, 1e-5)) * 20 + 54) / 60 * 100));
+function drawMeters() { if (!S) return; for (let v = 0; v < 8; v++) mixEls[v].mt.firstChild.style.height = lvl(S.meters[v] * 4) + '%'; mixEls[8].mt.firstChild.style.height = lvl(S.out[0]) + '%'; mixEls[8].mt2.firstChild.style.height = lvl(S.out[1]) + '%'; }
+
+// ------------------------------------------------------------------ FX: the DDLs of the program, and the rack
+function drawDdl() {
+  if (!prog) return;
+  const t1 = prog[46] | prog[47] << 7, t2 = prog[53] | prog[54] << 7;
+  $('ddl').innerHTML = `<div class="row"><span class="lcdbox">DDL-1 ${t1} ms  FB ${prog[48]}  LEVEL ${prog[49]}</span><span class="lcdbox">DDL-2 ${t2} ms  FB ${prog[55]}  LEVEL ${prog[56]}  ${prog[52] ? 'from DDL-1' : 'direct'}</span><span class="lcdbox">EQ bass ${prog[43] - 4} treble ${prog[42] - 4}</span></div><p class="note">Edit them on the PROGRAM page (F65 to F96) or the machine.</p>`;
+}
+const rackDesc = [];
+function buildRack() {
+  const box = $('rack'); box.innerHTML = '';
+  for (let i = 0; i < 4; i++) { const s = document.createElement('section'); s.id = 'slot' + i; s.setAttribute('data-split', ''); box.appendChild(s); }
+}
+function drawRackSlot(i) {
+  const s = $('slot' + i), d = rackDesc[i]; if (!s || !d || !info) return;
+  const lines = d.text.split('\n'), name = lines[0];
+  s.innerHTML = `<h3>Slot ${i + 1}: ${d.type < 0 ? 'empty' : name} <span class="note" id="rp${i}"></span></h3>`;
+  const types = document.createElement('div'); types.className = 'pick';
+  [[-1, '— empty —'], ...info.rackUnits.map((n, k) => [k, n])].forEach(([k, n]) => { const b = document.createElement('button'); b.textContent = n; if (k === d.type) b.className = 'on'; b.onclick = () => send({ t: 'rackType', slot: i, type: k }); types.appendChild(b); });
+  s.appendChild(types);
+  if (d.type < 0) { Lay.soon('fx'); return; }
+  const fl = document.createElement('div'); fl.className = 'row';
+  const by = document.createElement('button'); by.textContent = 'BYPASS'; if (d.flags & 1) by.className = 'on'; by.onclick = () => { d.flags ^= 1; by.classList.toggle('on'); send({ t: 'rackBypass', slot: i, on: d.flags & 1 }); };
+  const pa = document.createElement('button'); pa.textContent = 'ON THE SEND (parallel)'; if (d.flags & 2) pa.className = 'on'; pa.onclick = () => { d.flags ^= 2; pa.classList.toggle('on'); send({ t: 'rackParallel', slot: i, on: (d.flags & 2) >> 1 }); };
+  fl.append(by, pa); s.appendChild(fl);
+  const pr = lines.find(l => l.startsWith('presets')); const presets = pr ? pr.split('|').slice(1) : [];
+  if (presets.length) { const pp = document.createElement('div'); pp.className = 'row'; presets.forEach((n, k) => { const b = document.createElement('button'); b.textContent = n; b.onclick = () => send({ t: 'rackPreset', slot: i, k }); pp.appendChild(b); }); s.appendChild(pp); }
+  lines.slice(1).filter(l => l && !l.startsWith('presets')).forEach((l, p) => {
+    const [id, nm, mn, mx, st, val, ch] = l.split('|'); let v = +val;
+    const row = document.createElement('div'); row.className = 'prow';
+    const choices = ch ? ch.split(';').map(c => c.split('=')) : null;
+    const fmt = x => choices ? ((choices.find(c => +c[1] === x) || [x])[0]) : (+st >= 1 ? Math.round(x) : x.toFixed(2));
+    row.innerHTML = `<span class="fn"></span><span class="nm">${nm}</span><span class="val">${fmt(v)}</span><button>−</button><button>+</button>`;
+    const go = d2 => {
+      if (choices) { let k = choices.findIndex(c => +c[1] === v); k = Math.max(0, Math.min(choices.length - 1, k + d2)); v = +choices[k][1]; }
+      else v = Math.max(+mn, Math.min(+mx, +(v + d2 * (+st || (mx - mn) / 50)).toFixed(4)));
+      row.children[2].textContent = fmt(v); send({ t: 'rackParam', slot: i, p, v });
+    };
+    row.children[3].onclick = () => go(-1); row.children[4].onclick = () => go(1);
+    s.appendChild(row);
+  });
+  Lay.soon('fx');
+}
+function drawRackPeaks() { if (!S) return; for (let i = 0; i < 4; i++) { const e = $('rp' + i); if (e) e.textContent = S.rack[i].type >= 0 ? '▮'.repeat(Math.round(lvl(S.rack[i].peak) / 12)) : ''; } }
+
+// ------------------------------------------------------------------ SEQUENCER
+let oct = 48, bar = 0, noteLen = 1, midiSong = false;
+const NN = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
+function buttons(el, items, cur, onpick) { el.innerHTML = ''; for (const [v, t] of items) { const b = document.createElement('button'); b.textContent = t; if (v === cur) b.className = 'on'; b.onclick = () => onpick(v); el.appendChild(b); } }
+function drawSeqStatic() {
+  if (!S) return; const q = S.seq;
+  buttons($('sPats'), Array.from({ length: 16 }, (_, i) => [i, String(i + 1)]), q.pat, v => { send({ t: 'seq', w: 3, v }); bar = 0; setTimeout(drawSeqStatic, 60); });
+  buttons($('sSteps'), [[16, '16'], [32, '32'], [48, '48'], [64, '64']], q.steps, v => { send({ t: 'seq', w: 4, v }); setTimeout(drawSeqStatic, 60); });
+  buttons($('sQuant'), [[4, '1/16'], [2, '1/8'], [1, '1/4']], q.quant, v => { send({ t: 'seq', w: 8, v }); setTimeout(drawSeqStatic, 60); });
+  buttons($('sSwing'), [[0, '0'], [0.2, '20'], [0.4, '40']], q.swing, v => { send({ t: 'seq', w: 6, v }); setTimeout(drawSeqStatic, 60); });
+  const bars = Math.ceil(q.steps / 16); if (bar >= bars) bar = 0;
+  buttons($('sBars'), Array.from({ length: bars }, (_, i) => [i, String(i + 1)]), bar, v => { bar = v; drawRoll(); drawSeqStatic(); });
+  buttons($('sLen'), [[1, '1'], [2, '2'], [4, '4'], [8, '8'], [16, '16']], noteLen, v => { noteLen = v; drawSeqStatic(); });
+  $('sSong').classList.toggle('on', !!q.song);
+  const sl = $('sSongList'); sl.innerHTML = S.songList.length ? S.songList.map((p, i) => `<span class="lcdbox" style="${i === q.songPos && q.playing && q.song ? 'outline:2px solid var(--accent)' : ''}">${p + 1}</span>`).join('') : '<span class="note">empty: add patterns, then press SONG</span>';
+  $('sOct').textContent = NN[oct % 12] + (Math.floor(oct / 12) - 1) + ' – ' + NN[(oct + 23) % 12] + (Math.floor((oct + 23) / 12) - 1);
+  drawRoll();
+}
+function drawRoll() {
+  if (!S) return;
+  const g = $('grid'); const rows = 24, cols = 16;
+  g.style.gridTemplateColumns = `34px repeat(${cols}, 1fr)`;
+  const on = new Map(); for (let i = 0; i + 3 < S.notes.length; i += 4) { const st = S.notes[i], n = S.notes[i + 1], len = S.notes[i + 2]; for (let k = 0; k < len; k++) on.set((st + k) + ':' + n, k === 0 ? 'on' : 'tail'); }
+  let h = '';
+  for (let r = rows - 1; r >= 0; r--) {
+    const n = oct + r, bk = [1, 3, 6, 8, 10].includes(n % 12);
+    h += `<div class="k">${NN[n % 12]}${Math.floor(n / 12) - 1}</div>`;
+    for (let c = 0; c < cols; c++) { const st = bar * 16 + c, cl = on.get(st + ':' + n); h += `<div class="c${bk ? ' bk' : ''}${cl ? ' ' + cl : ''}" data-s="${st}" data-n="${n}"></div>`; }
+  }
+  g.innerHTML = h;
+  Lay.soon('seq');
+}
+$('grid').addEventListener('click', e => { const c = e.target.closest('.c'); if (!c) return; send({ t: 'seqToggle', step: +c.dataset.s, note: +c.dataset.n, len: noteLen, vel: 100 }); setTimeout(drawRoll, 80); });
+let lastStep = -1;
+function drawSeqLive() {
+  if (!S) return; const q = S.seq;
+  $('sPlay').classList.toggle('on', !!q.playing); $('sRec').classList.toggle('on', !!q.rec); $('sTempo').textContent = Math.round(q.bpm) + ' BPM';
+  const step = q.playing ? Math.floor(q.pos * 4) : -1;
+  if (step !== lastStep) { lastStep = step; document.querySelectorAll('#grid .c.now').forEach(c => c.classList.remove('now')); if (step >= 0) document.querySelectorAll(`#grid .c[data-s="${step}"]`).forEach(c => c.classList.add('now')); if (q.rec && step === 0) drawRoll(); }
+}
+$('sPlay').onclick = () => { send({ t: 'seq', w: 0, v: S && S.seq.playing ? 0 : 1 }); };
+$('sRec').onclick = () => { send({ t: 'seq', w: 1, v: S && S.seq.rec ? 0 : 1 }); };
+$('sTempoD').onclick = () => send({ t: 'seq', w: 2, v: (S ? S.seq.bpm : 120) - 1 }); $('sTempoU').onclick = () => send({ t: 'seq', w: 2, v: (S ? S.seq.bpm : 120) + 1 });
+$('sSong').onclick = () => { send({ t: 'seq', w: 5, v: S && S.seq.song ? 0 : 1 }); setTimeout(drawSeqStatic, 80); };
+$('sClear').onclick = () => { send({ t: 'seq', w: 7, v: 0 }); setTimeout(drawRoll, 80); };
+$('sOctD').onclick = () => { oct = Math.max(24, oct - 12); drawSeqStatic(); }; $('sOctU').onclick = () => { oct = Math.min(96, oct + 12); drawSeqStatic(); };
+$('sSongAdd').onclick = () => { send({ t: 'song', list: [...S.songList, S.seq.pat] }); setTimeout(drawSeqStatic, 80); };
+$('sSongDel').onclick = () => { send({ t: 'song', list: S.songList.slice(0, -1) }); setTimeout(drawSeqStatic, 80); };
+$('sSongClr').onclick = () => { send({ t: 'song', list: [] }); setTimeout(drawSeqStatic, 80); };
+async function midiFileIn() { const [f] = await pick('.mid,.midi,audio/midi'); if (f) { send({ t: 'midiImport', bytes: await f.arrayBuffer() }); setTimeout(drawSeqStatic, 300); } }
+$('sMidiIn').onclick = $('mfIn').onclick = midiFileIn;
+$('sMidiOut').onclick = $('mfOut').onclick = () => { midiSong = false; send({ t: 'midiExport', song: 0 }); };
+$('sMidiSong').onclick = $('mfSong').onclick = () => { midiSong = true; send({ t: 'midiExport', song: 1 }); };
+// the mixer in pages when the strips don't fit side by side (at least 56 px each)
+let mixPage = 0;
+function pageMixer() {
+  const c = $('console'), strips = [...c.children], w = c.getBoundingClientRect().width || innerWidth;
+  const per = Math.max(3, Math.min(9, Math.floor(w / 58))), pages = Math.ceil(9 / per);
+  if (mixPage >= pages) mixPage = 0;
+  strips.forEach((s, i) => s.style.display = Math.floor(i / per) === mixPage ? '' : 'none');
+  const nav = $('pg-mixer').querySelector('.ph .nav'); nav.innerHTML = '';
+  if (pages > 1) for (let k = 0; k < pages; k++) { const b = document.createElement('button'); b.textContent = k + 1; if (k === mixPage) b.className = 'on'; b.onclick = () => { mixPage = k; pageMixer(); }; nav.appendChild(b); }
+  requestAnimationFrame(() => { mixEls.forEach(e => e.f.draw()); c.querySelectorAll('.mknob').forEach(k => k.parentNode.draw && k.parentNode.draw()); });
+}
+const _onLayout = onLayout; onLayout = pg => { _onLayout(pg); if (pg && pg.id === 'pg-seq') drawSeqStatic(); if (pg && pg.id === 'pg-mixer') pageMixer(); };
+
+// ------------------------------------------------------------------ DISK
+let diskName = '';
+$('dLoad').onclick = async () => { const [f] = await pick('.img,.dd,.dsk,.hfe,.ima,*'); if (!f) return; diskName = f.name.replace(/\.[^.]+$/, ''); send({ t: 'disk', bytes: await f.arrayBuffer(), name: f.name }); };
+$('dPresets').onclick = async () => { const b = await (await fetch('presets/OMEGA.img')).arrayBuffer(); diskName = 'OMEGA'; send({ t: 'disk', bytes: b, name: 'Omega presets (4 systems)' }); toast('Omega presets disk in: on the machine press SYSTEM, 1, ENTER, YES', 5000); };
+$('dBlank').onclick = () => { diskName = 'new'; send({ t: 'blank' }); toast('A blank disk: format it with DISK UTILITY 0', 4000); };
+$('dEject').onclick = () => send({ t: 'eject' });
+let prot = false; $('dProt').onclick = () => { prot = !prot; $('dProt').classList.toggle('on', prot); send({ t: 'protect', on: prot ? 1 : 0 }); };
+$('dSave').onclick = () => send({ t: 'diskGet', hfe: 0 }); $('dSaveH').onclick = () => send({ t: 'diskGet', hfe: 1 });
+function drawFiles(m) {
+  const el = $('dFiles');
+  if (!m.present) { el.textContent = 'no disk'; return; }
+  const rows = m.text.trim().split('\n').filter(Boolean);
+  el.innerHTML = rows.length ? rows.map(r => { const [n, s] = r.split(' '); return `<span class="lcdbox" style="display:inline-block;margin:2px">${n.replace(/ +\./, '.')} · ${s}K</span>`; }).join('') : 'empty (or not formatted)';
+  Lay.soon('disk');
+}
+let iFs = 0, iLoop = false;
+const RATES = [[3, '48k'], [0, '32k'], [1, '24k'], [2, '16k']], HZ = { 3: 48000, 0: 32000, 1: 24000, 2: 16000 };
+function drawRates() { buttons($('iRate'), RATES, iFs, v => { iFs = v; drawRates(); }); }
+drawRates();
+$('iLoop').onclick = () => { iLoop = !iLoop; $('iLoop').classList.toggle('on', iLoop); };
+$('iWav').onclick = async () => {
+  const [f] = await pick('audio/*,.wav,.aif,.aiff'); if (!f || !ctx) return;
+  try {
+    const ab = await ctx.decodeAudioData(await f.arrayBuffer());
+    // the DSS-1's real rates with TUNE centred (measured from its pitch dividers: 32 MHz / (8 N + halt))
+    const rate = { 0: 31189.1, 1: 23774.1, 2: 15594.5, 3: 47548.3 }[iFs], ratio = ab.sampleRate / rate;
+    const n = Math.min(Math.floor(ab.length / ratio), 200000), out = new Float32Array(n);
+    for (let c = 0; c < ab.numberOfChannels; c++) { const d = ab.getChannelData(c); for (let i = 0; i < n; i++) { const x = i * ratio, k = Math.floor(x), fr = x - k; out[i] += ((d[k] || 0) * (1 - fr) + (d[k + 1] || 0) * fr) / ab.numberOfChannels; } }
+    let pk = 0; for (const v of out) pk = Math.max(pk, Math.abs(v)); if (pk > 0) for (let i = 0; i < n; i++) out[i] /= pk;
+    send({ t: 'importSample', data: out, orig: +$('iKey').value || 60, fs: iFs, loop: iLoop, loopStart: Math.floor(n * 0.5) });
+    toast(`Sending ${f.name} to the DSS-1 (${(n / rate).toFixed(2)} s)…`, 4000);
+  } catch (e) { toast('Could not read that audio file'); }
+};
+
+// ------------------------------------------------------------------ MIDI devices, SysEx
+let chan = 0, midiIns = [], midiAccessObj = null, inSel = new Set(), outSel = new Set();
+try { chan = +(localStorage.dss1ch || 0); } catch (e) { }
+buttons($('mCh'), Array.from({ length: 16 }, (_, i) => [i, String(i + 1)]), chan, function pickCh(v) { chan = v; try { localStorage.dss1ch = v; } catch (e) { } send({ t: 'channel', ch: v }); buttons($('mCh'), Array.from({ length: 16 }, (_, i) => [i, String(i + 1)]), chan, pickCh); });
+async function midiAccess() {
+  if (window.AndroidMidi && AndroidMidi.available()) {
+    const access = { inputs: new Map(), outputs: new Map(), onstatechange: null };
+    const scan = () => {
+      for (const d of JSON.parse(AndroidMidi.list())) {
+        if (d.kind === 'input' && !access.inputs.has(d.id)) { const port = { id: d.id, name: d.name, _h: null }; Object.defineProperty(port, 'onmidimessage', { get() { return this._h; }, set(h) { this._h = h; if (h) AndroidMidi.listen(d.id); } }); access.inputs.set(d.id, port); }
+        if (d.kind === 'output' && !access.outputs.has(d.id)) access.outputs.set(d.id, { id: d.id, name: d.name, send: bytes => AndroidMidi.send(d.id, Array.from(bytes).join(',')) });
+      }
+    };
+    window.__twMidi = (id, bytes) => { const p = access.inputs.get(id); if (p && p._h) p._h({ data: new Uint8Array(bytes) }); };
+    window.__twMidiChanged = () => { scan(); access.onstatechange && access.onstatechange(); };
+    scan(); return access;
+  }
+  if (!navigator.requestMIDIAccess) throw new Error('No MIDI on this browser');
+  return navigator.requestMIDIAccess({ sysex: true });
+}
+async function midiSetup() {
+  try {
+    const a = midiAccessObj = await midiAccess();
+    const draw = () => {
+      const ins = [...a.inputs.values()], outs = [...a.outputs.values()];
+      $('mIns').innerHTML = ''; $('mOuts').innerHTML = '';
+      for (const p of ins) { const b = document.createElement('button'); b.textContent = p.name; b.className = inSel.has(p.id) ? 'on' : ''; b.onclick = () => { inSel.has(p.id) ? inSel.delete(p.id) : inSel.add(p.id); hook(); draw(); }; $('mIns').appendChild(b); }
+      for (const p of outs) { const b = document.createElement('button'); b.textContent = p.name; b.className = outSel.has(p.id) ? 'on' : ''; b.onclick = () => { outSel.has(p.id) ? outSel.delete(p.id) : outSel.add(p.id); hook(); draw(); }; $('mOuts').appendChild(b); }
+      if (!ins.length && !outs.length) $('mIns').textContent = 'no MIDI devices yet (plug one in)';
+    };
+    const hook = () => {
+      for (const p of a.inputs.values()) p.onmidimessage = inSel.has(p.id) ? e => { const d = e.data; if (d[0] >= 0xF8 && d[0] !== 0xFA && d[0] !== 0xFC) return; send({ t: 'midi', bytes: new Uint8Array(d) }); } : null;
+      midiOuts = [...a.outputs.values()].filter(p => outSel.has(p.id));
+    };
+    for (const p of a.inputs.values()) inSel.add(p.id);
+    a.onstatechange = () => { draw(); hook(); };
+    draw(); hook();
+    $('mNote').textContent = 'Inputs play the DSS-1 (notes, bend, mod, after touch, damper, program change, SysEx). What the DSS-1 sends goes to the outputs you pick.';
+  } catch (e) { $('mNote').textContent = e.message; }
+}
+$('xSend').onclick = async () => { const [f] = await pick('.syx,*'); if (f) { send({ t: 'sysex', bytes: new Uint8Array(await f.arrayBuffer()) }); toast('Sending ' + f.name + ' (paced, as the DSS-1 asks)', 3500); } };
+$('xSave').onclick = () => send({ t: 'syxCaptured' });
+$('xProg').onclick = () => send({ t: 'readProgram' });
+$('xNames').onclick = () => send({ t: 'request', fn: 0x17 }); $('xMs').onclick = () => send({ t: 'request', fn: 0x16 });
+$('xMsP').onclick = () => send({ t: 'request', fn: 0x15, arg: 0 }); $('xMode').onclick = () => send({ t: 'request', fn: 0x12 });
+$('xPcm').onclick = () => { send({ t: 'requestPcm', a: 0, b: 261886 }); toast('The whole sample memory comes out over MIDI: that takes a few minutes, as on the real one', 5000); };
+
+// ------------------------------------------------------------------ SETUP
+$('uRoms').onclick = chooseRoms;
+$('uReset').onclick = () => { send({ t: 'reset' }); toast('Power cycled: the DSS-1 boots again'); };
+$('uSave').onclick = () => send({ t: 'save', why: 'file' });
+$('uLoad').onclick = async () => { const [f] = await pick('.dss1mem,*'); if (f) send({ t: 'load', bytes: await f.arrayBuffer() }); };
+const drawKeep = () => $('uAuto').classList.toggle('on', keep()); drawKeep();
+$('uAuto').onclick = () => { try { localStorage.dss1keep = keep() ? '0' : '1'; } catch (e) { } drawKeep(); };
+$('uTheme').onclick = () => { const r = document.documentElement, t = r.dataset.theme === 'light' ? 'dark' : 'light'; r.dataset.theme = t; try { localStorage.dss1theme = t; } catch (e) { } };
+try { if (localStorage.dss1theme) document.documentElement.dataset.theme = localStorage.dss1theme; } catch (e) { }
+let damp = false, pup = false;
+$('uDamp').onclick = () => { damp = !damp; $('uDamp').classList.toggle('on', damp); send({ t: 'pedal', damper: damp ? 1 : 0, up: pup ? 1 : 0 }); };
+$('uUp').addEventListener('pointerdown', () => { pup = true; send({ t: 'pedal', damper: damp ? 1 : 0, up: 1 }); });
+$('uUp').addEventListener('pointerup', () => { pup = false; send({ t: 'pedal', damper: damp ? 1 : 0, up: 0 }); });
+let inGain = 1, micNode = null, gainNode = null;
+buttons($('uGain'), [[0.5, '−6 dB'], [1, '0 dB'], [2, '+6 dB'], [4, '+12 dB']], inGain, function g(v) { inGain = v; if (gainNode) gainNode.gain.value = v; buttons($('uGain'), [[0.5, '−6 dB'], [1, '0 dB'], [2, '+6 dB'], [4, '+12 dB']], inGain, g); });
+$('uIn').onclick = async () => {
+  if (!ctx) return;
+  if (inputOn) { micNode && micNode.disconnect(); inputOn = false; $('uIn').classList.remove('on'); return; }
+  try {
+    const st = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
+    micNode = ctx.createMediaStreamSource(st); gainNode = ctx.createGain(); gainNode.gain.value = inGain; micNode.connect(gainNode).connect(node);
+    inputOn = true; $('uIn').classList.add('on'); toast('Input on: SAMPLE mode on the machine records it at the DSS-1\'s own rates');
+  } catch (e) { toast('No audio input: ' + e.message); }
+};
+
+// ------------------------------------------------------------------ computer keyboard and drag & drop
+const KMAP = 'zsxdcvgbhnjmq2w3er5t6y7ui9o0p';
+addEventListener('keydown', e => { if (e.repeat || e.target.tagName === 'INPUT') return; const i = KMAP.indexOf(e.key); if (i >= 0) { send({ t: 'key', k: 24 + i, v: 100, d: 1 }); keyEl[24 + i]?.classList.add('down'); } });
+addEventListener('keyup', e => { const i = KMAP.indexOf(e.key); if (i >= 0) { send({ t: 'key', k: 24 + i, d: 0 }); keyEl[24 + i]?.classList.remove('down'); } });
+document.addEventListener('dragover', e => e.preventDefault());
+document.addEventListener('drop', async e => {
+  e.preventDefault(); if (!node) return;
+  for (const f of e.dataTransfer.files) {
+    const b = await f.arrayBuffer();
+    if (/\.midi?$/i.test(f.name)) send({ t: 'midiImport', bytes: b });
+    else if (/\.syx$/i.test(f.name)) send({ t: 'sysex', bytes: new Uint8Array(b) });
+    else if (/\.dss1mem$/i.test(f.name)) send({ t: 'load', bytes: b });
+    else if (/\.zip$/i.test(f.name)) { const sets = romSets(await unzip(b)), vs = Object.keys(sets).sort(); if (vs.length) { const all = {}; for (const v of vs) all[v] = packRoms(sets[v]); await dbPut('roms', all); roms = all; useRoms(vs[vs.length - 1]); toast('Firmware loaded'); } }
+    else { diskName = f.name.replace(/\.[^.]+$/, ''); send({ t: 'disk', bytes: b, name: f.name }); }
+  }
+});
+$('pg-help').innerHTML = (window.HELP_HTML || '');
+midiSetup();
+for (const [id] of SLIDERS) setSlider(id, sliderVals[id]);
+if ('serviceWorker' in navigator && location.protocol === 'https:' && !window.AndroidDSS1) navigator.serviceWorker.register('sw.js').catch(() => { });

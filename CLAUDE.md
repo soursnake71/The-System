@@ -20,6 +20,14 @@
 - Each APK build bumps `BUILD` in `xr10/app.js` and the `xr10` flavor's versionCode in `android/app/build.gradle`, so the
   owner can see which build they have. Send the APK with every change.
 
+## Omega DSS-1 (`dss1/`, `plugins/dss1/`, Android flavor `dss1`)
+- The real machine, emulated: both CPUs run the owner's firmware (never commit the ROMs; the repo is public). Work out
+  hardware from the service manual (`dss1/core/*.h` say what is documented, measured from the firmware, or estimated).
+- `dss1/tools/boot.cpp` / `render.cpp` / `dsstest.cpp` drive the machine natively with a script (needs the ROM folder);
+  `tools/ui-test.mjs` checks the app headless; `plugins/dss1/shot.cpp` takes plugin pictures.
+- Disk format notes are at the top of `dss1/core/files.h`; `tools/make-presets.cpp` builds `presets/OMEGA.img`.
+- Each APK build bumps `BUILD` in `dss1/app.js` and the `dss1` flavor's versionCode.
+
 ## Standing rule: how every plugin and app is laid out (the owner's design)
 - Every Omega plugin and phone app follows `PLUGIN-LAYOUT.md` (pictures in `docs/layout/`): the machine as hardware
   filling the screen with its main part moved up, a slim rail of page keys on the side (FOLD, MACHINE, a key per

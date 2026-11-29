@@ -1,0 +1,184 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#23272e">
+<title>Omega DSS-1</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<style>
+:root {
+  --bg: #1e2127; --panel: #2a2e36; --ink: #e9ebef; --sub: #a6abb6; --line: #444a55; --key: #353a44; --keyb: #59606d;
+  --accent: #ff4a5a; --sel: #4f8fd6; --lcd: #9fd7cf; --lcdt: #18323a; --on: #ff4a5a; --cyan: #7fd3e6;
+}
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme="dark"]) { --bg: #d7d9de; --panel: #eceef2; --ink: #1d2026; --sub: #59606c; --line: #b8bcc6; --key: #f6f7f9; --keyb: #9aa0ab; --sel: #2e6db5; }
+}
+:root[data-theme="light"] { --bg: #d7d9de; --panel: #eceef2; --ink: #1d2026; --sub: #59606c; --line: #b8bcc6; --key: #f6f7f9; --keyb: #9aa0ab; --sel: #2e6db5; }
+* { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bg); color: var(--ink); font: 13px/1.3 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; overscroll-behavior: none; }
+#start { position: fixed; inset: 0; z-index: 60; display: flex; flex-direction: column; gap: 12px; align-items: center; justify-content: center; background: rgba(12, 14, 18, .82); padding: 16px; text-align: center; }
+#start button { font-size: 18px; padding: 14px 26px; border-radius: 12px; border: 0; background: var(--accent); color: #fff; font-weight: 600; }
+#start p { max-width: 520px; color: #dfe3ea; margin: 0; }
+#app { position: fixed; inset: 0; padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
+#face { position: absolute; touch-action: none; user-select: none; -webkit-user-select: none; background: #111; }
+#face img { display: block; width: 100%; height: 100%; pointer-events: none; }
+#rail { position: absolute; z-index: 45; display: grid; gap: 4px; padding: 4px; background: linear-gradient(90deg, #15171b, #262a31); }
+#rail button { min-height: 0; padding: 0 2px; font: 700 10.5px/1 system-ui, sans-serif; letter-spacing: .04em; color: #1b1d22; border-radius: 5px; border: 1px solid #6c727d;
+  background: linear-gradient(#f3f4f7, #c9ccd3); box-shadow: 0 2px 0 #0b0c0e, inset 0 1px 0 #fff; white-space: nowrap; overflow: hidden; }
+#rail button.on { background: linear-gradient(#63a4ea, #3a74b8); color: #fff; border-color: #2b5a92; }
+#rail button.zoom.on { background: linear-gradient(#ffd75e, #e8a920); color: #111; }
+#rail button:active { transform: translateY(1px); box-shadow: 0 1px 0 #0b0c0e; }
+#pages { position: absolute; overflow: hidden; }
+.page { position: absolute; inset: 0; display: none; flex-direction: column; }
+.page.show { display: flex; }
+.page > .ph { flex: 0 0 34px; display: flex; align-items: center; gap: 6px; padding: 0 6px; font-weight: 700; letter-spacing: .06em; border-bottom: 1px solid var(--line); background: var(--panel); }
+.page > .ph .tt { flex: 1; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.page > .ph button { min-height: 28px; padding: 0 9px; }
+.page > .src { display: none; }
+.page > .sheets { position: relative; flex: 1; overflow: hidden; }
+.sheet { position: absolute; inset: 0; overflow: hidden; padding: 6px; }
+.sheet.hide { visibility: hidden; }
+.page.fit > .sheets > .sheet { display: flex; flex-direction: column; gap: 5px; }
+#expand { position: fixed; right: 6px; bottom: 6px; z-index: 46; display: none; min-height: 30px; font-weight: 700; font-size: 11px; opacity: .85; }
+body.folded #expand { display: block; }
+body.folded #rail, body.folded #pages { display: none; }
+/* the faceplate's working parts */
+.hot { position: absolute; border-radius: 3px; cursor: pointer; }
+.hot.down { background: rgba(255, 255, 255, .22); box-shadow: inset 0 2px 5px rgba(0, 0, 0, .5); }
+.hot.lit { box-shadow: 0 0 0 2px rgba(255, 70, 70, .9) inset, 0 0 9px 2px rgba(255, 60, 60, .75); }
+.slider { position: absolute; cursor: ns-resize; touch-action: none; }
+.slider i { position: absolute; left: -12%; right: -12%; height: 14%; border-radius: 3px; background: linear-gradient(#e9eaee, #9ca0a8 45%, #d4d6dc 55%, #7b7f88); box-shadow: 0 2px 4px rgba(0, 0, 0, .7); }
+#lcdc { position: absolute; pointer-events: none; image-rendering: pixelated; border-radius: 2px; }
+.wkey { position: absolute; } .bkey { position: absolute; }
+.wkey.down { background: linear-gradient(rgba(80, 160, 255, 0), rgba(80, 160, 255, .45)); }
+.bkey.down { background: rgba(120, 190, 255, .55); border-radius: 0 0 3px 3px; }
+.wkey.seq, .bkey.seq { box-shadow: inset 0 -6px 0 rgba(255, 200, 60, .8); }
+#joy { position: absolute; border-radius: 50%; touch-action: none; cursor: grab; }
+#joy i { position: absolute; left: 50%; top: 50%; width: 30%; height: 30%; margin: -15% 0 0 -15%; border-radius: 50%; background: radial-gradient(#4a4e56, #15171a); box-shadow: 0 2px 6px rgba(0, 0, 0, .8); pointer-events: none; }
+#slot { position: absolute; cursor: pointer; border-radius: 4px; }
+#slot.has { box-shadow: inset 0 0 0 2px rgba(120, 200, 255, .7); }
+#slot.busy { box-shadow: inset 0 0 0 2px rgba(255, 170, 50, .95), 0 0 8px rgba(255, 170, 50, .8); }
+#toast { position: fixed; left: 50%; bottom: 10px; transform: translateX(-50%); z-index: 70; background: rgba(10, 12, 16, .92); color: #fff; padding: 8px 14px; border-radius: 8px; font-size: 13px; display: none; max-width: 90vw; }
+/* page parts */
+button, input[type=number], input[type=text] { font: inherit; color: var(--ink); background: var(--key); border: 1px solid var(--keyb); border-radius: 6px; padding: 5px 9px; min-height: 34px; }
+button.on { background: var(--sel); color: #fff; border-color: var(--sel); }
+button.rec.on { background: var(--accent); border-color: var(--accent); }
+button.big { min-height: 54px; font-size: 16px; font-weight: 700; }
+section { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px; margin-bottom: 6px; }
+h3 { margin: 2px 0 6px; font-size: 12px; letter-spacing: .08em; color: var(--sub); text-transform: uppercase; }
+.row { display: flex; flex-wrap: wrap; gap: 5px; align-items: center; margin: 3px 0; }
+.prow { display: grid; grid-template-columns: 38px 1fr 74px 34px 34px; gap: 4px; align-items: center; margin: 3px 0; }
+.prow .fn { color: var(--sub); font-size: 11px; }
+.prow .nm { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.prow .val, .lcdbox { font: 700 13px/1 ui-monospace, Menlo, Consolas, monospace; background: var(--lcd); color: var(--lcdt); border-radius: 4px; padding: 7px 6px; text-align: center; white-space: nowrap; overflow: hidden; }
+.prow button { padding: 0; min-height: 30px; }
+.grid { display: grid; gap: 4px; }
+.pick { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 4px; }
+.pick button { text-align: left; font-size: 12px; min-height: 30px; }
+.note { color: var(--sub); font-size: 12px; }
+/* mixer */
+.console { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(56px, 1fr); gap: 4px; height: 100%; }
+.strip { background: var(--panel); border: 1px solid var(--line); border-radius: 6px; display: flex; flex-direction: column; align-items: center; padding: 3px 2px; gap: 2px; min-height: 0; }
+.strip .lbl { font: 700 11px/1.1 system-ui; text-align: center; }
+.strip button { min-height: 24px; padding: 0 6px; font-size: 11px; }
+.mknob { width: 34px; height: 34px; border-radius: 50%; background: radial-gradient(circle at 40% 35%, #6f7581, #2c3038); position: relative; touch-action: none; cursor: ns-resize; flex: none; }
+.mknob i { position: absolute; left: 50%; top: 3px; width: 3px; height: 12px; margin-left: -1.5px; background: var(--cyan); border-radius: 2px; transform-origin: 50% 14px; }
+.kv { font-size: 10px; color: var(--sub); line-height: 1; }
+.fwrap { flex: 1; display: flex; gap: 3px; min-height: 60px; width: 100%; justify-content: center; }
+.fader { position: relative; width: 22px; background: #15171b; border-radius: 4px; touch-action: none; cursor: ns-resize; }
+.fader i { position: absolute; left: -5px; right: -5px; height: 14px; border-radius: 3px; background: linear-gradient(#f1f2f5, #8f949d); }
+.meter { width: 7px; background: #15171b; border-radius: 3px; position: relative; overflow: hidden; }
+.meter i { position: absolute; left: 0; right: 0; bottom: 0; background: linear-gradient(0deg, #3fd36f, #e8d73a 75%, #ff4a4a); }
+/* piano roll */
+#grid { display: grid; gap: 1px; background: var(--line); border: 1px solid var(--line); touch-action: manipulation; }
+#grid .c { background: var(--key); min-height: var(--rowh, 14px); height: var(--rowh, 14px); }
+#grid .c.bk { background: color-mix(in srgb, var(--key) 78%, #000); }
+#grid .c.on { background: var(--sel); }
+#grid .c.tail { background: color-mix(in srgb, var(--sel) 55%, var(--key)); }
+#grid .c.now { outline: 2px solid var(--accent); outline-offset: -2px; }
+#grid .k { font-size: 10px; color: var(--sub); padding: 0 3px; display: flex; align-items: center; background: var(--panel); }
+@media (min-aspect-ratio: 1/1) { section.two { display: grid; grid-template-columns: 1fr 1fr; column-gap: 12px; align-content: start; } section.two > h3 { grid-column: 1 / -1; } }
+.help p { margin: 4px 0; } .help b { color: var(--cyan); }
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="face">
+    <img id="faceimg" src="faceplate.jpg" alt="DSS-1 front panel">
+    <canvas id="lcdc"></canvas>
+  </div>
+  <div id="rail"></div>
+  <div id="pages">
+    <div class="page fit" id="pg-panel" data-title="DSS-1">
+      <section><div class="lcdbox" id="plcd" style="font-size:17px;line-height:1.25;white-space:pre;text-align:left"></div></section>
+      <section data-split><div class="grid" id="pkeys" style="grid-template-columns:repeat(4,minmax(0,1fr))"></div></section>
+    </div>
+    <div class="page" id="pg-program" data-title="PROGRAM">
+      <section><div class="row"><button id="pRead">Read program</button><button id="pRand" class="on">🎲 Random sound</button><span class="note" id="pInfo"></span></div>
+        <div class="row"><input type="text" id="pName" maxlength="8" size="9" placeholder="NAME"><button id="pSendName">Name it</button><button id="pWrite">Write to</button><input type="number" id="pWriteNo" min="1" max="32" value="1" style="width:64px"></div></section>
+      <div id="params" data-split></div>
+    </div>
+    <div class="page" id="pg-seq" data-title="SEQUENCER">
+      <section><div class="row"><button id="sPlay" class="big">▶ PLAY</button><button id="sRec" class="rec big">● REC</button>
+        <button id="sTempoD">−</button><span class="lcdbox" id="sTempo" style="min-width:70px">120 BPM</span><button id="sTempoU">+</button>
+        <button id="sSong">SONG</button><button id="sClear">CLEAR</button></div>
+        <div class="row" id="sPats"></div>
+        <div class="row"><span class="note">steps</span><span id="sSteps"></span><span class="note">quantize</span><span id="sQuant"></span><span class="note">swing</span><span id="sSwing"></span></div></section>
+      <section data-split><div class="row"><button id="sOctD">◀ octave</button><span class="lcdbox" id="sOct">C3</span><button id="sOctU">octave ▶</button><span class="note">bar</span><span id="sBars"></span><span class="note">length</span><span id="sLen"></span></div>
+        <div id="grid"></div></section>
+      <section><h3>Song</h3><div class="row" id="sSongList"></div><div class="row"><button id="sSongAdd">+ current pattern</button><button id="sSongDel">− last</button><button id="sSongClr">clear song</button></div>
+        <div class="row"><button id="sMidiIn">Import MIDI file</button><button id="sMidiOut">Export pattern .mid</button><button id="sMidiSong">Export song .mid</button></div></section>
+    </div>
+    <div class="page fit" id="pg-mixer" data-title="MIXER">
+      <div class="console" id="console"></div>
+    </div>
+    <div class="page" id="pg-fx" data-title="EFFECTS">
+      <section><h3>The DSS-1's own effects (in the program)</h3><div id="ddl"></div><div class="row"><button id="fxRand" class="on">🎲 Random effects</button></div></section>
+      <div id="rack" data-split></div>
+    </div>
+    <div class="page fit" id="pg-random" data-title="RANDOM">
+      <section><h3>Random generator</h3>
+        <div class="row"><button class="big on" id="rSound">🎲 RANDOM SOUND</button><button class="big on" id="rFx">🎲 RANDOM EFFECTS</button><button class="big" id="rBoth">🎲 BOTH</button></div>
+        <div class="row"><button id="rUndo">↩ Back to the last one</button><span class="note" id="rInfo">Each roll builds a new program from the multisounds in memory and the DSS-1's own parameters, and sends it to the machine like an editor would.</span></div>
+      </section>
+      <section><h3>Keep</h3><div class="row"><button id="rWrite">Write to program</button><input type="number" id="rWriteNo" min="1" max="32" value="32" style="width:64px"><span class="note">then save the system to disk (SYSTEM F2) to keep it.</span></div></section>
+    </div>
+    <div class="page" id="pg-disk" data-title="DISK">
+      <section><h3>Drive</h3><div class="lcdbox" id="dStatus">no disk</div>
+        <div class="row"><button id="dLoad" class="big">Insert disk file…</button><button id="dPresets" class="big">Omega presets disk</button><button id="dBlank">Blank disk</button><button id="dEject">Eject</button><button id="dProt">Write protect</button></div>
+        <div class="row"><button id="dSave">Save disk as .img</button><button id="dSaveH">Save as .hfe (Gotek)</button></div>
+        <p class="note">Disks: raw images (.img, .dd, .dsk, 800K) and HxC / Gotek .hfe. Load them on the machine with SYSTEM 1 (GET SYSTEM) or 4 / 5 (programs), as on the real one.</p></section>
+      <section><h3>Files on the disk</h3><div id="dFiles" class="note"></div></section>
+      <section><h3>Import a sample</h3><div class="row"><button id="iWav">Choose a WAV / audio file…</button><span class="note">orig key</span><input type="number" id="iKey" value="60" min="0" max="127" style="width:64px">
+        <span id="iRate"></span><button id="iLoop">Loop</button></div><p class="note">The sound is resampled to the rate you pick and sent to the machine as a multisound by SysEx (the DSS-1 must be in PLAY mode). Use it in a program with F12 / F13.</p></section>
+    </div>
+    <div class="page" id="pg-midi" data-title="MIDI">
+      <section><h3>MIDI devices</h3><div class="row"><span class="note">in</span><span id="mIns"></span></div><div class="row"><span class="note">out</span><span id="mOuts"></span></div>
+        <div class="row"><span class="note">channel</span><span id="mCh"></span></div><p class="note" id="mNote"></p></section>
+      <section><h3>SysEx</h3><div class="row"><button id="xSend">Send .syx file to the DSS-1</button><button id="xSave">Save what the DSS-1 sent as .syx</button><span class="note" id="xInfo"></span></div>
+        <div class="row"><button id="xProg">Program dump</button><button id="xNames">Program names</button><button id="xMs">Multisound list</button><button id="xMsP">Multisound 1 params</button><button id="xPcm">PCM dump (all)</button><button id="xMode">Mode</button></div></section>
+      <section><h3>MIDI files</h3><div class="row"><button id="mfIn">Import MIDI file</button><button id="mfOut">Export pattern</button><button id="mfSong">Export song</button></div></section>
+    </div>
+    <div class="page" id="pg-setup" data-title="SETUP">
+      <section><h3>Firmware</h3><div class="lcdbox" id="uVer">no ROMs</div>
+        <div class="row"><button id="uRoms" class="big">Load ROMs (zip or 4 files)…</button><span id="uVers"></span></div>
+        <p class="note">The DSS-1's own operating system runs here. Its ROMs (IC12, IC15, IC18, IC19) are yours and stay on this device; they are never part of the app.</p></section>
+      <section><h3>Audio input (sampling)</h3><div class="row"><button id="uIn">Enable input</button><span class="note">gain</span><span id="uGain"></span></div></section>
+      <section><h3>Machine</h3><div class="row"><button id="uReset">Power off / on</button><button id="uSave">Save memory file</button><button id="uLoad">Load memory file</button><button id="uAuto">Keep memory between sessions</button><button id="uTheme">Theme</button></div>
+        <div class="row"><span class="note">pedals</span><button id="uDamp">Damper</button><button id="uUp">Program up</button></div></section>
+    </div>
+    <div class="page help" id="pg-help" data-title="HELP"></div>
+  </div>
+  <button id="expand">EXPAND</button>
+</div>
+<div id="start"><p><b>Omega DSS-1</b><br>The Korg DSS-1 sampling synthesizer, run from its own firmware.</p><button id="go">Start</button><p class="note" id="startNote"></p></div>
+<div id="toast"></div>
+<input type="file" id="file" style="display:none">
+<script src="loupe.js"></script>
+<script src="help.js"></script>
+<script src="app.js"></script>
+<script src="layout.js"></script>
+</body>
+</html>

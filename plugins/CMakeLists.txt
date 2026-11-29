@@ -141,6 +141,39 @@ if(TARGET OmegaTwelve)
   set_target_properties(twelve_proc_test PROPERTIES EXCLUDE_FROM_ALL TRUE)
 endif()
 
+# Omega DSS-1: the Korg DSS-1 run from its own firmware (dss1/ in the app; dss1/core is shared with the Android app's
+# WebAssembly). An instrument with MIDI in and out, an optional sampling input, and a standalone app. No ROMs inside:
+# the owner loads theirs once.
+if(NOT OMEGA_ONLY OR "DSS1" IN_LIST OMEGA_ONLY)
+  juce_add_binary_data(OmegaDSS1Data SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/../dss1/faceplate.jpg ${CMAKE_CURRENT_SOURCE_DIR}/../dss1/presets/OMEGA.img)
+  juce_add_plugin(OmegaDSS1
+    PRODUCT_NAME "Omega DSS-1"
+    COMPANY_NAME "The Omega System"
+    BUNDLE_ID "com.thesnakedevice.omega.DSS1"
+    PLUGIN_MANUFACTURER_CODE Omga
+    PLUGIN_CODE Ods1
+    FORMATS ${OMEGA_FORMATS} Standalone
+    IS_SYNTH TRUE
+    NEEDS_MIDI_INPUT TRUE
+    NEEDS_MIDI_OUTPUT TRUE
+    IS_MIDI_EFFECT FALSE
+    VST3_CATEGORIES Instrument Sampler
+    AU_MAIN_TYPE kAudioUnitType_MusicDevice
+    COPY_PLUGIN_AFTER_BUILD FALSE)
+  target_sources(OmegaDSS1 PRIVATE dss1/DSS1Plugin.cpp dss1/DSS1Editor.cpp)
+  target_compile_definitions(OmegaDSS1 PUBLIC JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_VST3_CAN_REPLACE_VST2=0 JUCE_DISPLAY_SPLASH_SCREEN=0)
+  target_link_libraries(OmegaDSS1 PRIVATE OmegaDSS1Data juce::juce_audio_utils PUBLIC juce::juce_recommended_config_flags juce::juce_recommended_lto_flags juce::juce_recommended_warning_flags)
+  # pictures of the window with the firmware running: <build>/dss1_shot <rom zip> <dir>
+  juce_add_console_app(dss1_shot PRODUCT_NAME "dss1_shot")
+  target_sources(dss1_shot PRIVATE dss1/shot.cpp dss1/DSS1Plugin.cpp dss1/DSS1Editor.cpp)
+  target_compile_definitions(dss1_shot PRIVATE JUCE_MODAL_LOOPS_PERMITTED=1 JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JucePlugin_Name="Omega DSS-1")
+  target_link_libraries(dss1_shot PRIVATE OmegaDSS1Data juce::juce_audio_utils juce::juce_recommended_config_flags)
+  set_target_properties(dss1_shot PROPERTIES EXCLUDE_FROM_ALL TRUE)
+endif()
+# the DSS-1's file system and preset builder on their own (no ROMs needed): <build>/dss1_disktest <img> <hfe>
+add_executable(dss1_disktest ../dss1/tools/disktest.cpp)
+add_executable(dss1_make_presets ../dss1/tools/make-presets.cpp)
+
 # Omega XR10: the drum machine (xr10/ in the app; its engine xr10/core is shared with the Android app's WebAssembly).
 # An instrument with MIDI in, an optional "FX Send" stereo out, and a standalone app.
 if(NOT OMEGA_ONLY OR "XR10" IN_LIST OMEGA_ONLY)

@@ -14,7 +14,7 @@ static void show() {
   if (s != last) { printf("%7.2fs [%.20s|%.20s]\n", T, t, t + 20); last = s; }
   if (!M.midiOutQ.empty()) { printf("%7.2fs MIDI OUT:", T); for (auto b : M.midiOutQ) printf(" %02X", b); printf("\n"); M.midiOutQ.clear(); }
 }
-static void wait(double s) { for (double x = 0; x < s; x += 0.005) { M.run(0.005); T += 0.005; show(); } }
+static void wait(double s) { double st = s < 0.005 ? s : 0.0005; for (double x = 0; x < s - 1e-9; x += st) { M.run(st); T += st; show(); } }
 int main(int argc, char** argv) {
   std::string d = argv[1], ver = argv[2];
   auto a = slurp(d + "/8603" + ver + ".ic19"), b = slurp(d + "/8604" + ver + ".ic18"), c = slurp(d + "/8605" + ver + ".ic12"), e = slurp(d + "/8602" + ver + ".ic15");
@@ -26,6 +26,7 @@ int main(int argc, char** argv) {
   for (int i = 3; i < argc; i++) {
     std::string s = argv[i];
     if (s == "tg") { for (int c = 0; c < 16; c++) { auto& h = M.tg.ch[c]; if (h.active) printf("  N=%5u h=%d ", M.tg.pit[c/3].divisor(c%3), M.tg.halt[c]); printf("  ch%2d run=%d %8.1fHz cur=%05X s=%05X e=%05X l=%05X loop=%d sync=%d stop=%d out=%03X\n", c, M.tg.clockRunning(c), M.tg.rateHz(c), h.cur, h.start, h.end, h.loop, h.loopOn, h.sync, h.stopped, h.out); } printf("  vcf"); for (int i = 0; i < 8; i++) printf(" %03X", M.cvVcf[i]); printf(" vca"); for (int i = 0; i < 8; i++) printf(" %03X", M.cvVca[i]); printf(" misc"); for (int i = 0; i < 8; i++) printf(" %03X", M.cvMisc[i]); printf("\n"); continue; }
+    if (s[0] == 'V') { double ms = atof(s.c_str() + 1); int k = 24; M.keyFirst[k >> 3] |= 1 << (k & 7); wait(ms / 1000); M.keySecond[k >> 3] |= 1 << (k & 7); wait(0.05); M.keySecond[k >> 3] &= ~(1 << (k & 7)); M.keyFirst[k >> 3] &= ~(1 << (k & 7)); wait(0.05); continue; }
     if (s[0] == 'K') { int k = atoi(s.c_str() + 1); M.keyFirst[k >> 3] |= 1 << (k & 7); wait(0.004); M.keySecond[k >> 3] |= 1 << (k & 7); wait(0.05); continue; }
     if (s[0] == 'U') { int k = atoi(s.c_str() + 1); M.keySecond[k >> 3] &= ~(1 << (k & 7)); wait(0.004); M.keyFirst[k >> 3] &= ~(1 << (k & 7)); wait(0.05); continue; }
     if (s == "trace4") { M.trace = 4; continue; }
@@ -33,6 +34,7 @@ int main(int argc, char** argv) {
     if (s == "trace") { M.trace = 1; continue; }
     if (s == "notrace") { M.trace = 0; continue; }
     if (s == "ddl") { printf("  eq=%06X d1lev=%06X d1time=%06X d2lev=%06X d2time=%06X bits=%d p6=%02X r100=%02X\n", M.eqWord, M.ddl1LevelWord, M.ddl1TimeWord, M.ddl2LevelWord, M.ddl2TimeWord, M.serialBits, M.port6, M.reg0100); continue; }
+    if (s == "led") { printf("  LED B902=%02X B903=%02X 8155B=%02X\n", M.ramA[0x1902], M.ramA[0x1903], M.p8155b); continue; }
     if (s == "lcd") { char t[41]; M.lcd.text(t); printf("%7.2fs <%.20s|%.20s>\n", T, t, t + 20); continue; }
     if (s[0] == 'w') wait(atof(s.c_str() + 1));
     else if (s[0] == 'p') { int col = s[1] - '0', row = s[2] - '0'; printf("-- press %d%d\n", col, row); M.panel[col] &= ~(1 << row); wait(0.15); M.panel[col] |= (1 << row); wait(0.3); }

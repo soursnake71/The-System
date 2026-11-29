@@ -8,6 +8,9 @@
 #include <cstdio>
 #include <functional>
 #include <string>
+#ifndef M_PI
+#define M_PI 3.14159265358979323846
+#endif
 using namespace dss;
 
 static const double RATE32 = 31189.1;   // what the DSS-1's "32 kHz" divider gives (32 MHz / 1026) with TUNE centred

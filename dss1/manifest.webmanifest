@@ -1,0 +1,2 @@
+{ "name": "Omega DSS-1", "short_name": "DSS-1", "start_url": "./", "display": "fullscreen", "orientation": "any", "background_color": "#1e2127", "theme_color": "#23272e",
+  "icons": [{ "src": "icon-192.png", "sizes": "192x192", "type": "image/png" }, { "src": "icon-512.png", "sizes": "512x512", "type": "image/png" }, { "src": "icon-maskable.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }] }

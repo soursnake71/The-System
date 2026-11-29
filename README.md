@@ -37,6 +37,15 @@ instrument keys for all 64 sounds, a step grid, a song list and your own samples
 - VST3 (AU on Mac, plus a standalone app): Omega XR10 in the same release (and in `vst3-latest`). Follows the host's transport, MIDI notes play the sounds.
 - One C++ engine (`xr10/core`) runs the plugin and, as WebAssembly, the app; memory files move between them. See `xr10/README.md`.
 
+## Omega DSS-1 (`/dss1/`): the Korg DSS-1, run from its own firmware
+The owner's photo is the instrument: every key, slider, the joystick, the 61 keys and the LCD work. Inside, both of the DSS-1's CPUs (the 8085 and the HD6303X) run the original OS (3.1, 3.4 or 3.6, from your own ROM zip, loaded once in SETUP and never part of the app), with the service manual's memory maps, the gate arrays (Korg's GA-I/II/III documentation), the 19-bit pitch dividers, the uPD765 disk controller, the CV sample-and-holds and a model of the analog boards (NJM2069 VCF/VCA, EQ, the two DDLs).
+- Disks: real DSS-1 disk images (.img/.dd/.dsk 800K and Gotek .hfe) load, save and format through the machine's own disk menus; save the drive as .img or .hfe.
+- Sampling at the DSS-1's real rates (31.19 / 23.77 / 15.59 / 47.55 kHz, 12 bits) from the audio input; WAV import as a multisound by SysEx.
+- Full MIDI (the firmware's): notes, velocity, bend, mod, after touch, damper, program change, local/omni; all of its SysEx in and out (.syx files sent paced, dumps saved). MIDI files in and out through the sequencer.
+- The Omega presets disk: four systems of new programs (harmonic synthesis, drawn waves, computed one-shots); Korg's factory library is on Korg's disks.
+- The fold-out (PLUGIN-LAYOUT.md): PROGRAM (every parameter), SEQ (16 patterns, piano roll, song), MIXER (a strip per voice), FX (the DSS-1's DDLs plus the rack), RANDOM (sound and effects), DISK, MIDI, SETUP, HELP and ZOOM.
+- Android app and VST3 / AU / standalone: the `omega-dss1` release (`.github/workflows/dss1-release.yml`). The machine (`dss1/core`) is the same C++ in both.
+
 ## Using a USB-C interface
 Plug it in, open the Audio tab and tap Enable input. When Chrome asks, allow the microphone. Pick the interface under Setup, then Device if it isn't the default.
 
