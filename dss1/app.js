@@ -2,7 +2,7 @@
 // joystick, the LCD drawn from the emulated display), the fold-out pages (PLUGIN-LAYOUT.md) hold the program
 // editor, sequencer, mixer, effects rack, random generator, disk drive, MIDI and setup.
 'use strict';
-const BUILD = 14;
+const BUILD = 15;
 const $ = id => document.getElementById(id);
 let lastStatus = 0;
 let ctx = null, node = null, S = null, info = null, roms = null, inputOn = false;
@@ -272,13 +272,22 @@ function makeView(panel, tall) {
     { s: [120, 1040, 320, 340], d: [0, Hp, jw, Hb] },
     { s: [933, 956, 2999, 504], d: [jw, Hp, W - jw, Hb] }] };
 }
+const SPLIT = 2455;
+function portView() {
+  const L = [360, 410, SPLIT - 360, 450], Rt = [SPLIT, 410, 4056 - SPLIT, 450], W = L[2];
+  const n = makeView([0, 0, W, 0]), Hb = n.H, jw = n.slices[1].d[2], Hp = 450;
+  return { W, H: 2 * Hp + Hb, slices: [
+    { s: L, d: [0, 0, W, Hp] }, { s: Rt, d: [(W - Rt[2]) / 2, Hp, Rt[2], Hp] },
+    { s: [120, 1040, 320, 340], d: [0, 2 * Hp, jw, Hb] }, { s: [933, 956, 2999, 504], d: [jw, 2 * Hp, W - jw, Hb] }] };
+}
+const smallView = v => v === 'whole' || v === 'port';
 // WHOLE leaves out the plain lid above the panel
 var VIEWS = { whole: { W: PW, H: PH - 380, slices: [{ s: [0, 380, PW, PH - 380], d: [0, 0, PW, PH - 380] }] },
-  A: makeView(PANELS_INIT.A), B: makeView(PANELS_INIT.B), C: makeView(PANELS_INIT.C) };
+  port: portView(), A: makeView(PANELS_INIT.A), B: makeView(PANELS_INIT.B), C: makeView(PANELS_INIT.C) };
 var fview = 'auto', shownView = '';
 try { fview = localStorage.dss1fview || 'auto'; } catch (e) { }
 function curView() {
-  if (innerWidth <= innerHeight) return 'whole';   // portrait: the machine small on top, the big panel page under it
+  if (innerWidth <= innerHeight) return 'port';    // portrait: the machine on top (its panel in two rows), the big panel page under it
   if (fview && fview !== 'auto' && VIEWS[fview]) return fview;
   const w = faceBox.parentNode.clientWidth || innerWidth;   // the whole photo only on a big screen
   return w >= 1600 ? 'whole' : 'B';
@@ -303,6 +312,8 @@ function fitViews() {
     pt = Math.max(1, Math.min(2.4, (want - kb * 1.2) / top));
     st = Math.max(1, Math.min(1.25, (want - top * pt) / kb));
   }
+  // PORTRAIT: the panel cut in two at the gap after CURSOR (left half over right half), then the joystick and keys
+  VIEWS.port = portView();
   VIEWS.whole = { W: PW, H: top * pt + kb * st, slices: [{ s: [0, 380, PW, top], d: [0, 0, PW, top * pt] }, { s: [0, 380 + top, PW, kb], d: [0, top * pt, PW, kb * st] }] };
 }
 function mapRect(r) {
@@ -333,13 +344,13 @@ function placeFace() {
   $('fnav').style.display = innerWidth <= innerHeight ? 'none' : '';
   $('fW').classList.toggle('on', v === 'whole'); $('fL').disabled = v === 'A'; $('fR').disabled = v === 'C';
   // FULL VIEW: the LCD drawn bigger, over the blank panel around it, so its text can be read
-  const m = mapRect(v === 'whole' && innerWidth > innerHeight ? R(1775, 450, 2430, 640) : LCDR);
+  const m = mapRect(v === 'whole' ? R(1775, 450, 2430, 640) : LCDR);
   if (m) {
     // the display keeps the real glass's shape (as on the photo: 292 x 64) inside the space it is given, never stretched
     const fw = face.offsetWidth || 1, fh = face.offsetHeight || 1, A = 292 / 64;
     let w = m[2] * fw, h = m[3] * fh; if (w / h > A) w = h * A; else h = w / A;
     const x = m[0] * fw + (m[2] * fw - w) / 2, y = m[1] * fh + (m[3] * fh - h) / 2;
-    Object.assign(lcdc.style, { left: x / fw * 100 + '%', top: y / fh * 100 + '%', width: w / fw * 100 + '%', height: h / fh * 100 + '%', zIndex: v === 'whole' ? 4 : '' });
+    Object.assign(lcdc.style, { left: x / fw * 100 + '%', top: y / fh * 100 + '%', width: w / fw * 100 + '%', height: h / fh * 100 + '%', zIndex: smallView(v) ? 4 : '' });
   } else placeOne(lcdc, LCDR);
   sizeLabels();
 }
@@ -372,8 +383,7 @@ function sizeLabels() {
   for (const [d, r] of LABELS) {
     if (!mapRect(r)) continue;
     d.style.marginLeft = ''; d.style.transform = '';
-    if (innerWidth <= innerHeight) { d.style.visibility = 'hidden'; continue; }   // portrait: the buttons below carry the names
-    if (curView() === 'whole') {   // short words, at least 9 px, allowed to spill over their place a little
+    if (smallView(curView())) {   // short words, at least 9 px, allowed to spill over their place a little
       const t = LABELS.find(x => x[0] === d)[2], sh = t in SHORT ? SHORT[t] : t;
       if (!sh) { d.style.visibility = 'hidden'; continue; }
       d.textContent = sh; d.style.visibility = ''; d.style.overflow = 'visible';
@@ -388,7 +398,7 @@ function sizeLabels() {
     if (d.scrollWidth > d.clientWidth + 0.5) { const k = d.clientWidth / d.scrollWidth; if (k < 0.6) d.style.visibility = 'hidden'; else { d.style.fontSize = f / k * k + 'px'; d.style.transform = `scaleX(${k.toFixed(3)})`; d.style.width = d.scrollWidth + 'px'; d.style.marginLeft = (-(d.scrollWidth - d.clientWidth) / 2) + 'px'; } }
   }
   // FULL VIEW: no word may sit on another one (smaller first, then the later one goes)
-  if (curView() === 'whole' && innerWidth > innerHeight) {
+  if (smallView(curView())) {
     const shown = LABELS.map(x => x[0]).filter(d => d.style.visibility !== 'hidden' && d.textContent);
     const box = d => { const r = d.getBoundingClientRect(), t = d.firstChild && document.createRange(); if (t) { t.selectNodeContents(d); const q = t.getBoundingClientRect(); if (q.width) return q; } return r; };
     const hit = (a, b) => a.left < b.right - 1 && b.left < a.right - 1 && a.top < b.bottom - 1 && b.top < a.bottom - 1;
@@ -407,7 +417,7 @@ function sizeLabels() {
   for (const g of LEGS) {
     if (!mapRect(g.r)) continue;
     const hpx = g.el.offsetHeight; if (!hpx) continue;
-    if (hpx < 13 || (curView() === "whole" && LEGS.some(x => x.el.offsetHeight < 30))) { g.el.innerHTML = ""; g.el.style.background = "transparent"; continue; }   // all or none, so WHOLE stays tidy
+    if (hpx < 13 || (smallView(curView()) && LEGS.some(x => x.el.offsetHeight < 30))) { g.el.innerHTML = ""; g.el.style.background = "transparent"; continue; }   // all or none, so WHOLE stays tidy
     g.el.style.background = '';
     const f = Math.max(8, Math.min(13, hpx / 3.4)), rows = Math.max(1, Math.floor(hpx / (f * 1.2)));
     g.el.style.fontSize = Math.min(f, hpx / 1.25) + 'px';
