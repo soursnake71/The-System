@@ -87,11 +87,11 @@ class DSS1Processor extends AudioWorkletProcessor {
     if (!x) return true;
     const n = out[0].length, inp = inputs[0] && inputs[0][0];
     if (inp) new Float32Array(x.memory.buffer, x.ds_in(), n).set(inp);
-    x.ds_process(n, inp ? 1 : 0);
+    const t0 = Date.now(); x.ds_process(n, inp ? 1 : 0); this.spent = (this.spent || 0) + Date.now() - t0;
     const b = x.memory.buffer;
     out[0].set(new Float32Array(b, x.ds_out_l(), n));
     if (out[1]) out[1].set(new Float32Array(b, x.ds_out_r(), n));
-    if (++this.tick % 6 === 0) this.port.postMessage(this.snapshot());
+    if (++this.tick % 6 === 0) { const s = this.snapshot(); s.load = this.spent / (6 * n / sampleRate * 1000); this.spent = 0; this.port.postMessage(s); }
     return true;
   }
 }

@@ -2,7 +2,7 @@
 // joystick, the LCD drawn from the emulated display), the fold-out pages (PLUGIN-LAYOUT.md) hold the program
 // editor, sequencer, mixer, effects rack, random generator, disk drive, MIDI and setup.
 'use strict';
-const BUILD = 7;
+const BUILD = 8;
 const $ = id => document.getElementById(id);
 let lastStatus = 0;
 let ctx = null, node = null, S = null, info = null, roms = null, inputOn = false;
@@ -213,7 +213,7 @@ const slot = document.createElement('div'); slot.id = 'slot'; slot.title = 'Disk
 // the LCD
 const lcdc = $('lcdc'); place(lcdc, LCDR);
 const FONT = [0,0,0,0,0,0,0,0,4,4,4,4,0,0,4,0,10,10,10,0,0,0,0,0,10,10,31,10,31,10,10,0,4,15,20,14,5,30,4,0,24,25,2,4,8,19,3,0,12,18,20,8,21,18,13,0,12,4,8,0,0,0,0,0,2,4,8,8,8,4,2,0,8,4,2,2,2,4,8,0,0,4,21,14,21,4,0,0,0,4,4,31,4,4,0,0,0,0,0,0,12,4,8,0,0,0,0,31,0,0,0,0,0,0,0,0,0,12,12,0,0,1,2,4,8,16,0,0,14,17,19,21,25,17,14,0,4,12,4,4,4,4,14,0,14,17,1,2,4,8,31,0,31,2,4,2,1,17,14,0,2,6,10,18,31,2,2,0,31,16,30,1,1,17,14,0,6,8,16,30,17,17,14,0,31,1,2,4,8,8,8,0,14,17,17,14,17,17,14,0,14,17,17,15,1,2,12,0,0,12,12,0,12,12,0,0,0,12,12,0,12,4,8,0,2,4,8,16,8,4,2,0,0,0,31,0,31,0,0,0,8,4,2,1,2,4,8,0,14,17,1,2,4,0,4,0,14,17,1,13,21,21,14,0,14,17,17,17,31,17,17,0,30,17,17,30,17,17,30,0,14,17,16,16,16,17,14,0,28,18,17,17,17,18,28,0,31,16,16,30,16,16,31,0,31,16,16,30,16,16,16,0,14,17,16,23,17,17,15,0,17,17,17,31,17,17,17,0,14,4,4,4,4,4,14,0,7,2,2,2,2,18,12,0,17,18,20,24,20,18,17,0,16,16,16,16,16,16,31,0,17,27,21,21,17,17,17,0,17,17,25,21,19,17,17,0,14,17,17,17,17,17,14,0,30,17,17,30,16,16,16,0,14,17,17,17,21,18,13,0,30,17,17,30,20,18,17,0,15,16,16,14,1,1,30,0,31,4,4,4,4,4,4,0,17,17,17,17,17,17,14,0,17,17,17,17,17,10,4,0,17,17,17,21,21,21,10,0,17,17,10,4,10,17,17,0,17,17,17,10,4,4,4,0,31,1,2,4,8,16,31,0,14,8,8,8,8,8,14,0,17,10,31,4,31,4,4,0,14,2,2,2,2,2,14,0,4,10,17,0,0,0,0,0,0,0,0,0,0,0,31,0,8,4,2,0,0,0,0,0,0,0,14,1,15,17,15,0,16,16,22,25,17,17,30,0,0,0,14,16,16,17,14,0,1,1,13,19,17,17,15,0,0,0,14,17,31,16,14,0,6,9,8,28,8,8,8,0,0,15,17,17,15,1,14,0,16,16,22,25,17,17,17,0,4,0,12,4,4,4,14,0,2,0,6,2,2,18,12,0,16,16,18,20,24,20,18,0,12,4,4,4,4,4,14,0,0,0,26,21,21,17,17,0,0,0,22,25,17,17,17,0,0,0,14,17,17,17,14,0,0,0,30,17,30,16,16,0,0,0,13,19,15,1,1,0,0,0,22,25,16,16,16,0,0,0,14,16,14,1,30,0,8,8,28,8,8,9,6,0,0,0,17,17,17,19,13,0,0,0,17,17,17,10,4,0,0,0,17,21,21,21,10,0,0,0,17,10,4,10,17,0,0,0,17,17,15,1,14,0,0,0,31,2,4,8,31,0,2,4,4,8,4,4,2,0,4,4,4,4,4,4,4,0,8,4,4,2,4,4,8,0,0,4,2,31,2,4,0,0,0,4,8,31,8,4,0,0];   // the LCD's 5 x 8 glyphs, 0x20..0x7F (from core/lcd.h)
-let lastLcd = '';
+let lastLcd = '', lastLcdDraw = 0, loadAvg = 0;
 function drawLcdTo(cv, text, cur, cg) {
   const W = 20 * 6 + 1, H = 2 * 9 + 1;
   if (cv.width !== W * 4) { cv.width = W * 4; cv.height = H * 4; }
@@ -233,7 +233,7 @@ function drawLcd() { if (!S) return; drawLcdTo(lcdc, S.lcd, S.cur, S.cg); }
 let lastProgSeq = -1, prog = null, midiOuts = [];
 function status(m) {
   const key = m.lcd + m.cur + m.cg.join();
-  if (key !== lastLcd) { lastLcd = key; drawLcd(); const p = $('plcd'); if (p) p.textContent = m.lcd.slice(0, 20) + '\n' + m.lcd.slice(20); }
+  if (key !== lastLcd || Date.now() - lastLcdDraw > 1000) { lastLcd = key; lastLcdDraw = Date.now(); drawLcd(); const p = $('plcd'); if (p) p.textContent = m.lcd.slice(0, 20) + '\n' + m.lcd.slice(20); }
   for (const [k, [g, b]] of Object.entries(LED)) hot[k].classList.toggle('lit', (m.leds & g) !== 0 && (m.leds & b) !== 0);
   slot.classList.toggle('has', m.disk > 0); slot.classList.toggle('busy', !!m.busy);
   if (m.prog) { prog = m.prog; drawParams(); drawDdl(); }
@@ -241,6 +241,8 @@ function status(m) {
   const v = Lay.view;
   if (v === 'mixer') drawMeters(); if (v === 'seq') drawSeqLive(); if (v === 'fx') drawRackPeaks();
   $('xInfo').textContent = m.sxPending ? `sending… (${m.sxPending} left)` : `loads completed ${m.sxOk}, errors ${m.sxErr}`;
+  loadAvg = loadAvg * 0.95 + (m.load || 0) * 0.05;
+  if (Lay.view === 'setup') $('uDiag').textContent = `audio ${ctx ? ctx.state : '-'} ${ctx ? ctx.sampleRate : ''} Hz · machine load ${Math.round(loadAvg * 100)}% · LCD "${m.lcd.slice(0, 20).trim()} | ${m.lcd.slice(20).trim()}" · LEDs ${m.leds.toString(16)} · build ${BUILD}`;
   const d = $('dStatus'); d.textContent = m.disk ? (diskName || 'disk') + (m.disk & 2 ? ' (changed: save it to keep it)' : '') + (m.busy ? ' — drive busy' : '') : 'no disk in the drive';
 }
 let onLayout = pg => { placeFace(); if (S) drawLcd(); };
@@ -258,7 +260,7 @@ let onLayout = pg => { placeFace(); if (S) drawLcd(); };
 })();
 
 // ---- bigger: views made of slices of the photo (crop pixels): src rect -> dst rect in the view
-const PANELS_INIT = { A: [820, 410, 1050, 450], B: [1870, 410, 1430, 450], C: [3150, 410, 906, 450] };
+const PANELS_INIT = { A: [360, 410, 1510, 450], B: [1870, 410, 1430, 450], C: [3150, 410, 906, 450] };
 function makeView(panel, tall) {
   const W = panel[2], Hb = W / (320 / 340 + 2999 / 504), jw = 320 * Hb / 340, Hp = panel[3] * (tall || 1);   // the buttons may grow taller to fill the screen
   return { W, H: Hp + Hb, slices: [
@@ -279,13 +281,16 @@ function curView() {
 }
 // the panel in three closer views, each with the joystick and keyboard as a slim row under it (the keys keep their
 // own proportions; the room goes to the buttons)
-const PANELS = { A: [820, 410, 1050, 450], B: [1870, 410, 1430, 450], C: [3150, 410, 906, 450] }, ORDER = ['A', 'B', 'C'];
+const PANELS = { A: [360, 410, 1510, 450], B: [1870, 410, 1430, 450], C: [3150, 410, 906, 450] }, ORDER = ['A', 'B', 'C'];
+// the DSS-1 logo (from the photo) shown on the views that do not have it in place: [view, x, y, height] in view units
+const LOGO = [360, 420, 560, 190], LOGO_AT = { B: [290, 4, 64], C: [16, 2, 52] };
 function fitViews() {
   const land = innerWidth > innerHeight, rail = document.body.classList.contains('folded') ? 0 : Math.max(64, Math.min(96, innerWidth * 0.085));
   for (const k of ORDER) {
     const n = makeView(PANELS[k]); let t = 1;
     if (land) { const want = n.W * innerHeight / (innerWidth - rail); t = Math.max(1, Math.min(1.3, (want - (n.H - PANELS[k][3])) / PANELS[k][3])); }
     VIEWS[k] = makeView(PANELS[k], t);
+    const L = LOGO_AT[k]; if (L) VIEWS[k].slices.push({ s: LOGO, d: [L[0], L[1], L[2] * LOGO[2] / LOGO[3], L[2]], logo: true });
   }
   const H = PH - 380;
   VIEWS.whole = { W: PW, H, slices: [{ s: [0, 380, PW, H], d: [0, 0, PW, H] }] };
@@ -293,7 +298,8 @@ function fitViews() {
 function mapRect(r) {
   if (!VIEWS) return r;   // (before the views are set up: placed again by placeFace)
   const V = VIEWS[curView()], x = r[0] * PW, y = r[1] * PH, w = r[2] * PW, h = r[3] * PH, cx = x + w / 2, cy = y + h / 2;
-  for (const { s, d } of V.slices) {
+  for (const { s, d, logo } of V.slices) {
+    if (logo) continue;
     if (cx < s[0] || cx > s[0] + s[2] || cy < s[1] || cy > s[1] + s[3]) continue;
     const kx = d[2] / s[2], ky = d[3] / s[3];
     return [(d[0] + (x - s[0]) * kx) / V.W, (d[1] + (y - s[1]) * ky) / V.H, w * kx / V.W, h * ky / V.H];

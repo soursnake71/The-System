@@ -356,6 +356,14 @@ struct Dss1 {
     s.raw(M.ramA, sizeof M.ramA); s.raw(M.ramE, sizeof M.ramE); s.raw(M.ram8155, sizeof M.ram8155);
     s.pod(M.bank); s.pod(M.p8155cmd); s.pod(M.p8155a); s.pod(M.p8155b); s.pod(M.p8155c); s.pod(M.t8155); s.pod(M.timerRun);
     s.pod(M.p8255a); s.pod(M.p8255b); s.pod(M.p8255c); s.pod(M.p8255ctl);
+    // the disk controller mid-command, the 8155 timer, the TG latches and the CPU 2 timer and serial internals, so a
+    // memory saved while the drive works comes back working
+    s.pod(M.fdc.phase); s.pod(M.fdc.cmd); s.pod(M.fdc.cmdLen); s.pod(M.fdc.cmdNeed); s.pod(M.fdc.res); s.pod(M.fdc.resLen); s.pod(M.fdc.resPos);
+    s.pod(M.fdc.pcn); s.pod(M.fdc.intPending); s.pod(M.fdc.seekIntPending); s.pod(M.fdc.seekSt0); s.pod(M.fdc.c); s.pod(M.fdc.h); s.pod(M.fdc.r); s.pod(M.fdc.n);
+    s.pod(M.fdc.eot); s.pod(M.fdc.hd); s.pod(M.fdc.us); s.pod(M.fdc.mt); s.pod(M.fdc.bufPos); s.pod(M.fdc.bufLen); s.pod(M.fdc.busyCycles); s.pod(M.fdc.awaitTc);
+    s.pod(M.t8155acc); s.pod(M.tg.wrLatch); s.pod(M.tg.rdLatch); s.pod(M.tg.kickArmed); s.pod(M.cpu2.tofRead); s.pod(M.cpu2.ocf1Read); s.pod(M.cpu2.ocf2Read);
+    s.pod(M.cpu2.frcLatch); s.pod(M.cpu2.t2pre); s.pod(M.cpu2.rdr); s.pod(M.cpu2.tdr); s.pod(M.cpu2.rdrfRead); s.pod(M.cpu2.txBusy); s.pod(M.cpu2.txLeft); s.pod(M.cpu2.rxGap); s.pod(M.cpu2.sleeping);
+    s.pod(M.cpu1.sod); s.pod(M.serialShift); s.pod(M.serialBits);
     s.pod(M.lcd); s.pod(M.tg.pit); s.pod(M.tg.halt); s.pod(M.tg.ch); s.pod(M.tg.gaBuf); s.pod(M.tg.mode); s.raw(M.tg.dram, sizeof M.tg.dram);
     // CPU 2
     s.pod(M.cpu2.A); s.pod(M.cpu2.B); s.pod(M.cpu2.CC); s.pod(M.cpu2.X); s.pod(M.cpu2.SP); s.pod(M.cpu2.PC); s.pod(M.cpu2.waiting);
@@ -371,7 +379,7 @@ struct Dss1 {
     s.pod(seq.cur); s.pod(seq.bpm); s.pod(seq.swing); s.pod(seq.songMode); s.pod(seq.quant);
   }
   std::vector<uint8_t> save() {
-    std::vector<uint8_t> v = {'D', 'S', 'S', '1', 'S', 'N', 'P', '2'};
+    std::vector<uint8_t> v = {'D', 'S', 'S', '1', 'S', 'N', 'P', '3'};
     W w{v}; fields(w);
     // patterns, song, rack
     uint32_t np = Sequencer::NPAT; w.pod(np);
@@ -383,7 +391,7 @@ struct Dss1 {
     return v;
   }
   bool load(const uint8_t* d, size_t n) {
-    if (n < 8 || std::memcmp(d, "DSS1SNP2", 8)) return false;
+    if (n < 8 || std::memcmp(d, "DSS1SNP3", 8)) return false;   // older memory files lacked the drive and timer state: the machine boots fresh instead
     Rd r{d, n, 8}; fields(r); if (!r.ok) return false;
     uint32_t np = 0; r.pod(np);
     for (uint32_t i = 0; i < np && i < (uint32_t)Sequencer::NPAT; i++) { uint32_t k = 0; r.pod(seq.pat[i].steps); r.pod(k); seq.pat[i].notes.resize(std::min(k, 100000u)); for (auto& e : seq.pat[i].notes) r.pod(e); }
@@ -392,6 +400,7 @@ struct Dss1 {
     uint8_t has = 0; r.pod(has);
     if (has && r.p + 819200 + 160 <= n) { M.disk.data.assign(d + r.p, d + r.p + 819200); r.p += 819200; M.disk.formatted.assign(d + r.p, d + r.p + 160); r.p += 160; M.disk.present = true; }
     M.cpu1.bus = &M.bus1; M.cpu2.bus = &M.bus2; M.fdc.disk = &M.disk;
+    M.fdc.buf = M.disk.present ? M.disk.sector(M.fdc.pcn, M.fdc.hd, M.fdc.r) : nullptr;
     return r.ok;
   }
 };
