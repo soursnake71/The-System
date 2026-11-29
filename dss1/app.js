@@ -2,7 +2,7 @@
 // joystick, the LCD drawn from the emulated display), the fold-out pages (PLUGIN-LAYOUT.md) hold the program
 // editor, sequencer, mixer, effects rack, random generator, disk drive, MIDI and setup.
 'use strict';
-const BUILD = 4;
+const BUILD = 5;
 const $ = id => document.getElementById(id);
 let ctx = null, node = null, S = null, info = null, roms = null, inputOn = false;
 const send = m => node && node.port.postMessage(m);
@@ -251,6 +251,7 @@ let onLayout = pg => { placeFace(); if (S) drawLcd(); };
 })();
 
 // ---- bigger: views made of slices of the photo (crop pixels): src rect -> dst rect in the view
+const PANELS_INIT = { A: [820, 410, 1050, 450], B: [1870, 410, 1350, 450], C: [3150, 410, 906, 450] };
 function makeView(panel, stretch) {
   const W = panel[2], Hb0 = W / (320 / 340 + 2999 / 504), jw = 320 * Hb0 / 340, Hb = Hb0 * (stretch || 1);   // the keys may grow taller to fill the screen
   return { W, H: panel[3] + Hb, slices: [
@@ -260,32 +261,22 @@ function makeView(panel, stretch) {
 }
 // WHOLE leaves out the plain lid above the panel
 var VIEWS = { whole: { W: PW, H: PH - 380, slices: [{ s: [0, 380, PW, PH - 380], d: [0, 0, PW, PH - 380] }] },
-  L: makeView([820, 410, 1630, 450]), R: makeView([2440, 410, 1616, 450]) };
+  A: makeView(PANELS_INIT.A), B: makeView(PANELS_INIT.B), C: makeView(PANELS_INIT.C) };
 var fview = 'auto', shownView = '';
 try { fview = localStorage.dss1fview || 'auto'; } catch (e) { }
 function curView() {
-  if (fview && fview !== 'auto') return fview;
+  if (innerWidth <= innerHeight) return 'whole';   // portrait: the machine small on top, the big panel page under it
+  if (fview && fview !== 'auto' && VIEWS[fview]) return fview;
   const w = faceBox.parentNode.clientWidth || innerWidth;   // the whole photo only on a big screen
-  return w >= 1600 ? 'whole' : 'L';
+  return w >= 1600 ? 'whole' : 'B';
 }
-// in landscape the keyboard row grows taller (up to 1.6x) so the machine fills the height
-function wholeView(st) {
-  const top = 580, kb = 500;   // the panel (from the top of its strip) and the keyboard / joystick / drive part
-  return { W: PW, H: top + kb * st, slices: [{ s: [0, 380, PW, top], d: [0, 0, PW, top] }, { s: [0, 960, PW, kb], d: [0, top, PW, kb * st] }] };
-}
+// the panel in three closer views, each with the joystick and keyboard as a slim row under it (the keys keep their
+// own proportions; the room goes to the buttons)
+const PANELS = { A: [820, 410, 1050, 450], B: [1870, 410, 1350, 450], C: [3150, 410, 906, 450] }, ORDER = ['A', 'B', 'C'];
 function fitViews() {
-  VIEWS.whole = wholeView(1);
-  if (innerWidth > innerHeight) {
-    const rail = document.body.classList.contains('folded') ? 0 : Math.max(64, Math.min(96, innerWidth * 0.085));
-    const want = PW / ((innerWidth - rail) / innerHeight);
-    VIEWS.whole = wholeView(Math.max(1, Math.min(2.6, (want - 580) / 500)));
-  }
-  if (innerWidth <= innerHeight) { VIEWS.L = makeView([820, 410, 1630, 450]); VIEWS.R = makeView([2440, 410, 1616, 450]); return; }
-  const aspect = (innerWidth - (document.body.classList.contains('folded') ? 0 : Math.max(64, Math.min(96, innerWidth * 0.085)))) / innerHeight;
-  for (const [k, p] of [['L', [820, 410, 1630, 450]], ['R', [2440, 410, 1616, 450]]]) {
-    const n = makeView(p), want = p[2] / aspect, st = Math.max(1, Math.min(1.6, (want - p[3]) / (n.H - p[3])));
-    VIEWS[k] = makeView(p, st);
-  }
+  for (const k of ORDER) VIEWS[k] = makeView(PANELS[k]);
+  const H = PH - 380;
+  VIEWS.whole = { W: PW, H, slices: [{ s: [0, 380, PW, H], d: [0, 0, PW, H] }] };
 }
 function mapRect(r) {
   if (!VIEWS) return r;   // (before the views are set up: placed again by placeFace)
@@ -311,15 +302,17 @@ function placeFace() {
     for (const { s, d } of V.slices) g.drawImage(photo, s[0] * f, s[1] * f, s[2] * f, s[3] * f, d[0] * k, d[1] * k, d[2] * k, d[3] * k);
     for (const [el, r] of PLACED) placeOne(el, r);
   }
-  for (const [id, b] of [['fL', 'L'], ['fW', 'whole'], ['fR', 'R']]) $(id).classList.toggle('on', v === b);
+  $('fnav').style.display = innerWidth <= innerHeight ? 'none' : '';
+  $('fW').classList.toggle('on', v === 'whole'); $('fL').disabled = v === 'A'; $('fR').disabled = v === 'C';
   sizeLabels();
 }
 function setView(v) { fview = v; try { localStorage.dss1fview = v; } catch (e) { } Lay.layout(); }
-$('fL').onclick = () => setView('L'); $('fR').onclick = () => setView('R'); $('fW').onclick = () => setView(curView() === 'whole' ? 'L' : 'whole');
+const step = d => { const v = curView(), i = v === 'whole' ? 1 : ORDER.indexOf(v); setView(ORDER[Math.max(0, Math.min(2, i + d))]); };
+$('fL').onclick = () => step(-1); $('fR').onclick = () => step(1); $('fW').onclick = () => setView(curView() === 'whole' ? 'B' : 'whole');
 // swipe on the photo (not on a control) moves between the halves
 let swx = null;
 faceBox.addEventListener('pointerdown', e => { swx = (e.target === face || e.target === faceBox || e.target.id === 'faceimg') ? e.clientX : null; });
-faceBox.addEventListener('pointerup', e => { if (swx === null) return; const dx = e.clientX - swx; swx = null; if (Math.abs(dx) > 50 && curView() !== 'whole') setView(dx < 0 ? 'R' : 'L'); });
+faceBox.addEventListener('pointerup', e => { if (swx === null) return; const dx = e.clientX - swx; swx = null; if (Math.abs(dx) > 50 && curView() !== 'whole') step(dx < 0 ? 1 : -1); });
 
 // ---- the writing, printed again so it can be read (the photo's own lettering is too small and soft)
 const LABELS = [];
