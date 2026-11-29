@@ -2,7 +2,7 @@
 // joystick, the LCD drawn from the emulated display), the fold-out pages (PLUGIN-LAYOUT.md) hold the program
 // editor, sequencer, mixer, effects rack, random generator, disk drive, MIDI and setup.
 'use strict';
-const BUILD = 9;
+const BUILD = 10;
 const $ = id => document.getElementById(id);
 let lastStatus = 0;
 let ctx = null, node = null, S = null, info = null, roms = null, inputOn = false;
@@ -292,8 +292,10 @@ function fitViews() {
     VIEWS[k] = makeView(PANELS[k], t);
     const L = LOGO_AT[k]; if (L) VIEWS[k].slices.push({ s: LOGO, d: [L[0], L[1], L[2] * LOGO[2] / LOGO[3], L[2]], logo: true });
   }
-  const H = PH - 380;
-  VIEWS.whole = { W: PW, H, slices: [{ s: [0, 380, PW, H], d: [0, 0, PW, H] }] };
+  // FULL VIEW: the panel as it is, the keyboard / joystick / drive part stretched to fill the screen's height
+  const top = 580, kb = 500; let st = 1;
+  if (land) { const want = PW * innerHeight / (innerWidth - rail); st = Math.max(1, Math.min(3, (want - top) / kb)); }
+  VIEWS.whole = { W: PW, H: top + kb * st, slices: [{ s: [0, 380, PW, top], d: [0, 0, PW, top] }, { s: [0, 380 + top, PW, kb], d: [0, top, PW, kb * st] }] };
 }
 function mapRect(r) {
   if (!VIEWS) return r;   // (before the views are set up: placed again by placeFace)
@@ -349,6 +351,7 @@ label('CURSOR', R(2318, 716, 2440, 740));
 function sizeLabels() {
   for (const [d, r] of LABELS) {
     if (!mapRect(r)) continue;
+    if (curView() === 'whole') { d.style.visibility = 'hidden'; continue; }
     d.style.visibility = ''; const hpx = d.offsetHeight; if (!hpx) continue;
     let f = Math.min(16, hpx * 0.9); d.style.fontSize = f + 'px';
     d.style.transform = '';
