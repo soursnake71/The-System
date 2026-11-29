@@ -120,7 +120,7 @@
   const FW = 2400, FH = 876;
   function fitFace(x, y, w, h) {
     const s = Math.min(w / FW, h / FH), fw = Math.floor(FW * s), fh = Math.floor(FH * s);
-    box(face, Math.round(x + (w - fw) / 2), Math.round(y + (h - fh) / 2), fw, fh);
+    box(face, Math.round(x + (w - fw) / 2), y, fw, fh);   // the machine starts at the top edge
   }
   function layout() {
     if (window.OmegaLoupe && OmegaLoupe.open) return;

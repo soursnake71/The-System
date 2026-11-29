@@ -98,6 +98,14 @@ h3 { margin: 2px 0 6px; font-size: 12px; letter-spacing: .08em; color: var(--sub
 #grid .c.on { background: var(--sel); }
 #grid .c.tail { background: color-mix(in srgb, var(--sel) 55%, var(--key)); }
 #grid .c.now { outline: 2px solid var(--accent); outline-offset: -2px; }
+#pg-panel .grid { flex: none; }
+#psl .ps { position: relative; height: clamp(28px, 4.5vh, 36px); border-radius: 6px; background: var(--key); border: 1px solid var(--keyb); touch-action: none; overflow: hidden; }
+#psl .ps i { position: absolute; left: 0; top: 0; bottom: 0; background: color-mix(in srgb, var(--sel) 55%, transparent); }
+#psl .ps span { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; font-size: 11px; font-weight: 700; pointer-events: none; }
+#pkb { position: relative; flex: 1; min-height: 70px; touch-action: none; user-select: none; }
+#pkb div { position: absolute; top: 0; border: 1px solid #555; border-radius: 0 0 4px 4px; }
+#pkb .w { background: #f4f4f2; height: 100%; } #pkb .b { background: #1a1a1c; height: 60%; z-index: 2; }
+#pkb .down { background: #7db4f0 !important; }
 #grid .k { font-size: 10px; color: var(--sub); padding: 0 3px; display: flex; align-items: center; background: var(--panel); }
 @media (min-aspect-ratio: 1/1) { section.two { display: grid; grid-template-columns: 1fr 1fr; column-gap: 12px; align-content: start; } section.two > h3 { grid-column: 1 / -1; } }
 .help p { margin: 4px 0; } .help b { color: var(--cyan); }
@@ -112,8 +120,11 @@ h3 { margin: 2px 0 6px; font-size: 12px; letter-spacing: .08em; color: var(--sub
   <div id="rail"></div>
   <div id="pages">
     <div class="page fit" id="pg-panel" data-title="DSS-1">
-      <section><div class="lcdbox" id="plcd" style="font-size:17px;line-height:1.25;white-space:pre;text-align:left"></div></section>
-      <section data-split><div class="grid" id="pkeys" style="grid-template-columns:repeat(4,minmax(0,1fr))"></div></section>
+      <section style="flex:none;margin:0"><div class="lcdbox" id="plcd" style="font-size:17px;line-height:1.25;white-space:pre;text-align:left;height:3.1em;flex:none"></div></section>
+      <div class="grid" id="pkeys" style="grid-template-columns:repeat(4,minmax(0,1fr))"></div>
+      <div class="grid" id="psl" style="grid-template-columns:repeat(4,minmax(0,1fr))"></div>
+      <div class="row" style="margin:0"><button id="pkOctD">◀ oct</button><span class="lcdbox" id="pkOct" style="flex:1">C3 – C5</span><button id="pkOctU">oct ▶</button></div>
+      <div id="pkb"></div>
     </div>
     <div class="page" id="pg-program" data-title="PROGRAM">
       <section><div class="row"><button id="pRead">Read program</button><button id="pRand" class="on">🎲 Random sound</button><span class="note" id="pInfo"></span></div>

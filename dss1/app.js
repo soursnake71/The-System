@@ -2,7 +2,7 @@
 // joystick, the LCD drawn from the emulated display), the fold-out pages (PLUGIN-LAYOUT.md) hold the program
 // editor, sequencer, mixer, effects rack, random generator, disk drive, MIDI and setup.
 'use strict';
-const BUILD = 1;
+const BUILD = 2;
 const $ = id => document.getElementById(id);
 let ctx = null, node = null, S = null, info = null, roms = null, inputOn = false;
 const send = m => node && node.port.postMessage(m);
@@ -234,11 +234,44 @@ let onLayout = pg => { if (S) drawLcd(); };
   const g = $('pkeys');
   const order = [31, 30, 29, 13, 14, 15, 21, 28, 0, 1, 2, 3, 8, 9, 10, 11, 16, 17, 18, 19, 24, 25, 26, 27, 12, 20, 22];
   for (const k of order) {
-    const [, name] = PANEL.find(p => p[0] === k), b = document.createElement('button'); b.textContent = name.replace('DATA ENTRY ', ''); Object.assign(b.style, { minHeight: '40px', padding: '2px', fontSize: '12px', overflow: 'hidden' });
+    const [, name] = PANEL.find(p => p[0] === k), b = document.createElement('button'); b.textContent = name.replace('DATA ENTRY ', ''); Object.assign(b.style, { minHeight: '0', height: 'clamp(30px, 5.2vh, 42px)', padding: '2px', fontSize: '12px', overflow: 'hidden', lineHeight: '1.1' });
     b.addEventListener('pointerdown', e => { e.preventDefault(); send({ t: 'panel', k, d: 1 }); });
     const up = () => send({ t: 'panel', k, d: 0 }); b.addEventListener('pointerup', up); b.addEventListener('pointercancel', up);
     g.appendChild(b);
   }
+})();
+
+// portrait: the four sliders as bars and a two-octave keyboard under the keys
+(function () {
+  const box = $('psl');
+  for (const [id, , , lbl] of [['vol', 0, 0, 'VOLUME'], ['tune', 0, 0, 'TUNE'], ['a', 0, 0, 'DATA A'], ['b', 0, 0, 'DATA B']]) {
+    const el = document.createElement('div'); el.className = 'ps'; el.innerHTML = `<i></i><span>${lbl}</span>`; box.appendChild(el);
+    const draw = () => el.firstChild.style.width = sliderVals[id] * 100 + '%';
+    const mv = e => { const r = el.getBoundingClientRect(); setSlider(id, (e.clientX - r.left) / r.width); draw(); };
+    el.addEventListener('pointerdown', e => { e.preventDefault(); el.setPointerCapture(e.pointerId); mv(e); });
+    el.addEventListener('pointermove', e => { if (el.hasPointerCapture(e.pointerId)) mv(e); });
+    el.addEventListener('dblclick', () => { setSlider(id, id === 'vol' ? 0.8 : 0.5); draw(); });
+    el._draw = draw; setTimeout(draw, 0);
+  }
+  const kb = $('pkb'); let base = 12;   // key number of the left C (0 = C2)
+  const els = [];
+  const build = () => {
+    kb.innerHTML = ''; els.length = 0;
+    const WN = [0, 2, 4, 5, 7, 9, 11], ww = 100 / 15;
+    for (let i = 0; i < 15; i++) { const k = base + Math.floor(i / 7) * 12 + WN[i % 7]; if (k > 60) break; const d = document.createElement('div'); d.className = 'w'; Object.assign(d.style, { left: i * ww + '%', width: ww + '%' }); d.dataset.k = k; kb.appendChild(d); els.push(d); }
+    for (let i = 0; i < 14; i++) { const pc = WN[i % 7]; if (pc === 4 || pc === 11) continue; const k = base + Math.floor(i / 7) * 12 + pc + 1; if (k > 60) continue; const d = document.createElement('div'); d.className = 'b'; Object.assign(d.style, { left: (i + 1) * ww - ww * 0.3 + '%', width: ww * 0.6 + '%' }); d.dataset.k = k; kb.appendChild(d); els.push(d); }
+    const n = k => ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'][k % 12] + (Math.floor(k / 12) + 2);
+    $('pkOct').textContent = n(base) + ' – ' + n(Math.min(60, base + 24));
+  };
+  build();
+  const act = new Map();
+  const at = (x, y) => { const e = document.elementFromPoint(x, y); return e && e.parentNode === kb ? +e.dataset.k : -1; };
+  const on = (id, k, e) => { if (k < 0) return; act.set(id, k); const el = els.find(d => +d.dataset.k === k); el && el.classList.add('down'); const r = kb.getBoundingClientRect(); send({ t: 'key', k, v: Math.max(30, Math.min(127, Math.round(40 + (e.clientY - r.top) / r.height * 100))), d: 1 }); };
+  const off = id => { const k = act.get(id); if (k === undefined) return; act.delete(id); const el = els.find(d => +d.dataset.k === k); el && el.classList.remove('down'); send({ t: 'key', k, d: 0 }); };
+  kb.addEventListener('pointerdown', e => { e.preventDefault(); kb.setPointerCapture(e.pointerId); on(e.pointerId, at(e.clientX, e.clientY), e); });
+  kb.addEventListener('pointermove', e => { if (!act.has(e.pointerId)) return; const k = at(e.clientX, e.clientY); if (k >= 0 && k !== act.get(e.pointerId)) { off(e.pointerId); on(e.pointerId, k, e); } });
+  kb.addEventListener('pointerup', e => off(e.pointerId)); kb.addEventListener('pointercancel', e => off(e.pointerId));
+  $('pkOctD').onclick = () => { base = Math.max(0, base - 12); build(); }; $('pkOctU').onclick = () => { base = Math.min(36, base + 12); build(); };
 })();
 
 // ------------------------------------------------------------------ PROGRAM: every parameter (service manual's map)
