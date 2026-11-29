@@ -2,7 +2,7 @@
 // joystick, the LCD drawn from the emulated display), the fold-out pages (PLUGIN-LAYOUT.md) hold the program
 // editor, sequencer, mixer, effects rack, random generator, disk drive, MIDI and setup.
 'use strict';
-const BUILD = 13;
+const BUILD = 14;
 const $ = id => document.getElementById(id);
 let lastStatus = 0;
 let ctx = null, node = null, S = null, info = null, roms = null, inputOn = false;
@@ -333,7 +333,7 @@ function placeFace() {
   $('fnav').style.display = innerWidth <= innerHeight ? 'none' : '';
   $('fW').classList.toggle('on', v === 'whole'); $('fL').disabled = v === 'A'; $('fR').disabled = v === 'C';
   // FULL VIEW: the LCD drawn bigger, over the blank panel around it, so its text can be read
-  const m = mapRect(v === 'whole' ? R(1775, 450, 2430, 640) : LCDR);
+  const m = mapRect(v === 'whole' && innerWidth > innerHeight ? R(1775, 450, 2430, 640) : LCDR);
   if (m) {
     // the display keeps the real glass's shape (as on the photo: 292 x 64) inside the space it is given, never stretched
     const fw = face.offsetWidth || 1, fh = face.offsetHeight || 1, A = 292 / 64;
@@ -355,7 +355,7 @@ faceBox.addEventListener('pointerup', e => { if (swx === null) return; const dx 
 const LABELS = [];
 // each label also has a short form for FULL VIEW, where the machine is small: short words printed big enough to read
 const SHORT = { 'DEL/CANCEL': 'DEL', COMPARE: 'CMP', ENTER: 'ENT', 'SAMPLE': 'SMPL', 'EDIT SAMPLE': 'EDIT', 'CREATE WAVE': 'WAVE', 'MULTI SOUND': 'M.SND',
-  SYSTEM: 'SYS', 'DISK UTILITY': 'DISK', 'PROG. PARAM.': 'PROG', 'MASTER VOLUME': 'VOL', 'MASTER TUNE': 'TUNE', 'DATA ENTRY A': 'A', 'DATA ENTRY B': 'B', CURSOR: '' };
+  SYSTEM: 'SYS', 'DISK UTILITY': 'DISK', 'PROG. PARAM.': 'PROG', 'MASTER VOLUME': 'VOL', 'MASTER TUNE': 'TUNE', 'DATA ENTRY A': 'A', 'DATA ENTRY B': 'B', CURSOR: '', NO: '◀', YES: '▶' };
 function label(text, r, cls) { const d = document.createElement('div'); d.className = 'lbl' + (cls ? ' ' + cls : ''); d.textContent = text; place(d, r); face.appendChild(d); LABELS.push([d, r, text]); }
 const LBLN = { 0: '', 1: '', 2: '', 3: '', 20: 'NO', 22: 'YES', 13: 'SAMPLE', 14: 'EDIT SAMPLE', 15: 'CREATE WAVE', 21: 'MULTI SOUND', 28: 'MIDI', 31: 'SYSTEM', 30: 'DISK UTILITY', 29: 'PROG. PARAM.' };
 for (const [k, name, r] of PANEL) {
@@ -372,6 +372,7 @@ function sizeLabels() {
   for (const [d, r] of LABELS) {
     if (!mapRect(r)) continue;
     d.style.marginLeft = ''; d.style.transform = '';
+    if (innerWidth <= innerHeight) { d.style.visibility = 'hidden'; continue; }   // portrait: the buttons below carry the names
     if (curView() === 'whole') {   // short words, at least 9 px, allowed to spill over their place a little
       const t = LABELS.find(x => x[0] === d)[2], sh = t in SHORT ? SHORT[t] : t;
       if (!sh) { d.style.visibility = 'hidden'; continue; }
@@ -385,6 +386,22 @@ function sizeLabels() {
     d.style.transform = '';
     while (f > 8 && d.scrollWidth > d.clientWidth + 0.5) { f -= 0.5; d.style.fontSize = f + 'px'; }
     if (d.scrollWidth > d.clientWidth + 0.5) { const k = d.clientWidth / d.scrollWidth; if (k < 0.6) d.style.visibility = 'hidden'; else { d.style.fontSize = f / k * k + 'px'; d.style.transform = `scaleX(${k.toFixed(3)})`; d.style.width = d.scrollWidth + 'px'; d.style.marginLeft = (-(d.scrollWidth - d.clientWidth) / 2) + 'px'; } }
+  }
+  // FULL VIEW: no word may sit on another one (smaller first, then the later one goes)
+  if (curView() === 'whole' && innerWidth > innerHeight) {
+    const shown = LABELS.map(x => x[0]).filter(d => d.style.visibility !== 'hidden' && d.textContent);
+    const box = d => { const r = d.getBoundingClientRect(), t = d.firstChild && document.createRange(); if (t) { t.selectNodeContents(d); const q = t.getBoundingClientRect(); if (q.width) return q; } return r; };
+    const hit = (a, b) => a.left < b.right - 1 && b.left < a.right - 1 && a.top < b.bottom - 1 && b.top < a.bottom - 1;
+    const lcdBox = lcdc.getBoundingClientRect();
+    for (let i = 0; i < shown.length; i++) {
+      const d = shown[i];
+      for (let f = parseFloat(d.style.fontSize) || 9; ; f -= 0.5) {
+        const a = box(d), bad = hit(a, lcdBox) || shown.slice(0, i).some(o => o.style.visibility !== 'hidden' && hit(a, box(o)));
+        if (!bad) break;
+        if (f <= 8) { d.style.visibility = 'hidden'; break; }
+        d.style.fontSize = (f - 0.5) + 'px';
+      }
+    }
   }
   // each legend box: readable lettering first, then as many lines as fit; too small boxes stay plain (tap still opens)
   for (const g of LEGS) {
