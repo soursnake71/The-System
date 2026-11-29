@@ -2,3 +2,9 @@
 *.zip
 /Omega-Twelve-Setup-*.exe
 android/local.properties
+# Korg firmware images are the owner's; never commit them
+dss1/roms/
+*.ic12
+*.ic15
+*.ic18
+*.ic19
