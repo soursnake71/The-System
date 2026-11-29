@@ -2,7 +2,7 @@
 // joystick, the LCD drawn from the emulated display), the fold-out pages (PLUGIN-LAYOUT.md) hold the program
 // editor, sequencer, mixer, effects rack, random generator, disk drive, MIDI and setup.
 'use strict';
-const BUILD = 12;
+const BUILD = 13;
 const $ = id => document.getElementById(id);
 let lastStatus = 0;
 let ctx = null, node = null, S = null, info = null, roms = null, inputOn = false;
@@ -333,8 +333,14 @@ function placeFace() {
   $('fnav').style.display = innerWidth <= innerHeight ? 'none' : '';
   $('fW').classList.toggle('on', v === 'whole'); $('fL').disabled = v === 'A'; $('fR').disabled = v === 'C';
   // FULL VIEW: the LCD drawn bigger, over the blank panel around it, so its text can be read
-  if (v === 'whole') { const m = mapRect(R(1830, 466, 2335, 612)); if (m) Object.assign(lcdc.style, { left: m[0] * 100 + '%', top: m[1] * 100 + '%', width: m[2] * 100 + '%', height: m[3] * 100 + '%', zIndex: 4 }); }
-  else { placeOne(lcdc, LCDR); lcdc.style.zIndex = ''; }
+  const m = mapRect(v === 'whole' ? R(1775, 450, 2430, 640) : LCDR);
+  if (m) {
+    // the display keeps the real glass's shape (as on the photo: 292 x 64) inside the space it is given, never stretched
+    const fw = face.offsetWidth || 1, fh = face.offsetHeight || 1, A = 292 / 64;
+    let w = m[2] * fw, h = m[3] * fh; if (w / h > A) w = h * A; else h = w / A;
+    const x = m[0] * fw + (m[2] * fw - w) / 2, y = m[1] * fh + (m[3] * fh - h) / 2;
+    Object.assign(lcdc.style, { left: x / fw * 100 + '%', top: y / fh * 100 + '%', width: w / fw * 100 + '%', height: h / fh * 100 + '%', zIndex: v === 'whole' ? 4 : '' });
+  } else placeOne(lcdc, LCDR);
   sizeLabels();
 }
 function setView(v) { fview = v; try { localStorage.dss1fview = v; } catch (e) { } Lay.layout(); }
