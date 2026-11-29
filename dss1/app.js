@@ -2,8 +2,9 @@
 // joystick, the LCD drawn from the emulated display), the fold-out pages (PLUGIN-LAYOUT.md) hold the program
 // editor, sequencer, mixer, effects rack, random generator, disk drive, MIDI and setup.
 'use strict';
-const BUILD = 6;
+const BUILD = 7;
 const $ = id => document.getElementById(id);
+let lastStatus = 0;
 let ctx = null, node = null, S = null, info = null, roms = null, inputOn = false;
 const send = m => node && node.port.postMessage(m);
 function toast(t, ms) { const e = $('toast'); e.textContent = t; e.style.display = 'block'; clearTimeout(toast.t); toast.t = setTimeout(() => e.style.display = 'none', ms || 2600); }
@@ -94,6 +95,12 @@ async function start() {
   if (!roms) { Lay.show('setup'); toast('Load your DSS-1 ROMs (the zip, or IC12 IC15 IC18 IC19) in SETUP', 6000); }
   drawVers();
   setInterval(() => { if (roms && keep()) send({ t: 'save', why: 'auto' }); }, 8000);
+  // Android pauses web audio when the screen goes off or the app goes behind another: start it again on the next
+  // touch, when the app comes back, and whenever the machine has stopped sending its status
+  const wake = () => { if (ctx && ctx.state !== 'running' && ctx.state !== 'closed') ctx.resume().catch(() => { }); };
+  addEventListener('pointerdown', wake, true); addEventListener('focus', wake);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) wake(); });
+  setInterval(() => { if (!document.hidden && Date.now() - lastStatus > 1500) wake(); }, 1000);
   addEventListener('pagehide', () => { if (roms && keep()) send({ t: 'save', why: 'auto' }); });
 }
 const keep = () => { try { return localStorage.dss1keep !== '0'; } catch (e) { return true; } };
@@ -104,7 +111,7 @@ function onMsg(m) {
     case 'ready': info = m; $('uVer').textContent = roms ? m.version : 'no ROMs loaded'; buildRack(); send({ t: 'diskList' }); send({ t: 'rackDescribe' }); setTimeout(() => send({ t: 'readProgram' }), 9000); break;
     case 'version': $('uVer').textContent = m.version; break;
     case 'error': toast('Engine error: ' + m.msg, 8000); break;
-    case 'status': S = m; status(m); break;
+    case 'status': S = m; lastStatus = Date.now(); status(m); break;
     case 'diskIn': toast(m.ok ? (m.name ? 'Disk in: ' + m.name : 'Disk ejected') : 'That is not a DSS-1 disk image', 3000); break;
     case 'diskList': drawFiles(m); break;
     case 'diskImage': if (m.bytes) download(m.bytes, (diskName || 'dss1-disk') + (m.hfe ? '.hfe' : '.img')); else toast('No disk in the drive'); break;
@@ -252,12 +259,12 @@ let onLayout = pg => { placeFace(); if (S) drawLcd(); };
 
 // ---- bigger: views made of slices of the photo (crop pixels): src rect -> dst rect in the view
 const PANELS_INIT = { A: [820, 410, 1050, 450], B: [1870, 410, 1430, 450], C: [3150, 410, 906, 450] };
-function makeView(panel, stretch) {
-  const W = panel[2], Hb0 = W / (320 / 340 + 2999 / 504), jw = 320 * Hb0 / 340, Hb = Hb0 * (stretch || 1);   // the keys may grow taller to fill the screen
-  return { W, H: panel[3] + Hb, slices: [
-    { s: panel, d: [0, 0, W, panel[3]] },
-    { s: [120, 1040, 320, 340], d: [0, panel[3], jw, Hb] },
-    { s: [933, 956, 2999, 504], d: [jw, panel[3], W - jw, Hb] }] };
+function makeView(panel, tall) {
+  const W = panel[2], Hb = W / (320 / 340 + 2999 / 504), jw = 320 * Hb / 340, Hp = panel[3] * (tall || 1);   // the buttons may grow taller to fill the screen
+  return { W, H: Hp + Hb, slices: [
+    { s: panel, d: [0, 0, W, Hp] },
+    { s: [120, 1040, 320, 340], d: [0, Hp, jw, Hb] },
+    { s: [933, 956, 2999, 504], d: [jw, Hp, W - jw, Hb] }] };
 }
 // WHOLE leaves out the plain lid above the panel
 var VIEWS = { whole: { W: PW, H: PH - 380, slices: [{ s: [0, 380, PW, PH - 380], d: [0, 0, PW, PH - 380] }] },
@@ -274,7 +281,12 @@ function curView() {
 // own proportions; the room goes to the buttons)
 const PANELS = { A: [820, 410, 1050, 450], B: [1870, 410, 1430, 450], C: [3150, 410, 906, 450] }, ORDER = ['A', 'B', 'C'];
 function fitViews() {
-  for (const k of ORDER) VIEWS[k] = makeView(PANELS[k]);
+  const land = innerWidth > innerHeight, rail = document.body.classList.contains('folded') ? 0 : Math.max(64, Math.min(96, innerWidth * 0.085));
+  for (const k of ORDER) {
+    const n = makeView(PANELS[k]); let t = 1;
+    if (land) { const want = n.W * innerHeight / (innerWidth - rail); t = Math.max(1, Math.min(1.3, (want - (n.H - PANELS[k][3])) / PANELS[k][3])); }
+    VIEWS[k] = makeView(PANELS[k], t);
+  }
   const H = PH - 380;
   VIEWS.whole = { W: PW, H, slices: [{ s: [0, 380, PW, H], d: [0, 0, PW, H] }] };
 }
@@ -333,8 +345,9 @@ function sizeLabels() {
     if (!mapRect(r)) continue;
     d.style.visibility = ''; const hpx = d.offsetHeight; if (!hpx) continue;
     let f = Math.min(16, hpx * 0.9); d.style.fontSize = f + 'px';
-    while (f > 7 && d.scrollWidth > d.clientWidth + 0.5) { f -= 0.5; d.style.fontSize = f + 'px'; }
-    if (d.scrollWidth > d.clientWidth + 0.5 || f < 7.5) d.style.visibility = 'hidden';
+    d.style.transform = '';
+    while (f > 8 && d.scrollWidth > d.clientWidth + 0.5) { f -= 0.5; d.style.fontSize = f + 'px'; }
+    if (d.scrollWidth > d.clientWidth + 0.5) { const k = d.clientWidth / d.scrollWidth; if (k < 0.6) d.style.visibility = 'hidden'; else { d.style.fontSize = f / k * k + 'px'; d.style.transform = `scaleX(${k.toFixed(3)})`; d.style.width = d.scrollWidth + 'px'; d.style.marginLeft = (-(d.scrollWidth - d.clientWidth) / 2) + 'px'; } }
   }
   // each legend box: readable lettering first, then as many lines as fit; too small boxes stay plain (tap still opens)
   for (const g of LEGS) {
