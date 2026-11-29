@@ -121,7 +121,9 @@
     addEventListener('pointerup', end, true); addEventListener('pointercancel', end, true);
     // the click and mouse events that follow a magnifying tap must not press anything either
     for (const t of ['mousedown', 'mouseup', 'click', 'touchstart']) addEventListener(t, e => { if (swallow && !(S.button && S.button.contains(e.target))){ e.preventDefault(); e.stopPropagation(); } }, {capture:true, passive:false});
-    addEventListener('resize', () => { if (S.open) close(); });
+    // only a real change of screen size closes it (phones send small resizes while a finger is down: bars, keyboard)
+    let sz = [innerWidth, innerHeight];
+    addEventListener('resize', () => { const d = Math.abs(innerWidth - sz[0]) + Math.abs(innerHeight - sz[1]); if (d > 80 || !S.open){ sz = [innerWidth, innerHeight]; if (S.open) close(); } });
   }
   window.OmegaLoupe = {get drag(){ return S.drag; }, attach, setActive, close, openAt, get active(){ return S.active; }, get open(){ return S.open; }, get lens(){ return S.lens; }};
 })();

@@ -2,7 +2,7 @@
 // joystick, the LCD drawn from the emulated display), the fold-out pages (PLUGIN-LAYOUT.md) hold the program
 // editor, sequencer, mixer, effects rack, random generator, disk drive, MIDI and setup.
 'use strict';
-const BUILD = 11;
+const BUILD = 12;
 const $ = id => document.getElementById(id);
 let lastStatus = 0;
 let ctx = null, node = null, S = null, info = null, roms = null, inputOn = false;
@@ -144,7 +144,7 @@ const PANEL = [
 // LEDs (CPU 1's LED byte): column-1 mode keys when bit 6 is set, column-2 keys when bit 7 is set
 const LED = { 13: [0x40, 0x10], 14: [0x40, 0x08], 15: [0x40, 0x04], 21: [0x40, 0x02], 28: [0x40, 0x01], 29: [0x80, 0x04], 30: [0x80, 0x02], 31: [0x80, 0x01] };
 const SLIDERS = [['vol', R(1020, 600, 1080, 790)], ['tune', R(1202, 600, 1262, 790), 2], ['a', R(1388, 600, 1448, 790), 3], ['b', R(1678, 600, 1738, 790), 4]];
-const LCDR = R(1940, 506, 2232, 570), KB = R(963, 976, 3962, 1480), JOY = R(213, 1140, 383, 1310), SLOT = R(440, 1380, 900, 1490);
+const LCDR = R(1940, 506, 2232, 570), KB = R(952, 976, 3975, 1480), JOY = R(213, 1140, 383, 1310), SLOT = R(440, 1380, 900, 1490);
 const face = $('fi'), faceBox = $('face'), hot = {};
 // every working part is placed in the photo's coordinates and mapped into the view on show (the whole photo, or the
 // panel's left or right half big on top with the joystick and keyboard in a row under it)
@@ -183,12 +183,16 @@ for (const [id, r] of SLIDERS) {
 const WHITE = [0, 2, 4, 5, 7, 9, 11], keyEl = [];
 (function () {
   const kb = document.createElement('div'); place(kb, KB); kb.style.position = 'absolute'; kb.style.touchAction = 'none'; face.appendChild(kb);
-  const nW = 36, ww = 100 / nW;
-  let w = 0;
+  // where each key really is on the photo (measured from it: the gaps between the white keys low down, and the
+  // black keys' edges; the photo is a little narrower at the right, so the keys are not evenly spaced)
+  const KEYW = [952, 1037, 1122, 1206, 1291, 1377, 1461, 1546, 1630, 1717, 1799, 1882, 1967, 2050, 2134, 2219, 2301, 2386, 2469, 2553, 2638, 2722, 2807, 2889, 2974, 3057, 3141, 3226, 3310, 3393, 3478, 3560, 3645, 3728, 3811, 3893, 3975];
+  const KEYB = [[1009, 1059], [1118, 1167], [1264, 1313], [1360, 1409], [1455, 1505], [1600, 1651], [1703, 1757], [1848, 1899], [1943, 1992], [2038, 2088], [2181, 2232], [2283, 2335], [2430, 2479], [2523, 2573], [2617, 2670], [2763, 2815], [2868, 2922], [3018, 3065], [3111, 3160], [3206, 3258], [3349, 3402], [3454, 3506], [3599, 3653], [3692, 3748], [3787, 3843]];
+  const kx = x => (x - 952) / (3975 - 952) * 100;
+  let w = 0, bi = 0;
   for (let k = 0; k <= 60; k++) {
     const pc = k % 12, isW = WHITE.includes(pc), el = document.createElement('div');
-    if (isW) { el.className = 'wkey'; Object.assign(el.style, { left: w * ww + '%', width: ww + '%', top: '0', height: '100%' }); w++; }
-    else { el.className = 'bkey'; Object.assign(el.style, { left: (w * ww - ww * 0.3) + '%', width: ww * 0.6 + '%', top: '0', height: '62%', zIndex: 2 }); }
+    if (isW) { el.className = 'wkey'; Object.assign(el.style, { left: kx(KEYW[w]) + '%', width: kx(KEYW[w + 1]) - kx(KEYW[w]) + '%', top: '0', height: '100%' }); w++; }
+    else { const [l, r] = KEYB[bi++]; el.className = 'bkey'; Object.assign(el.style, { left: kx(l) + '%', width: kx(r) - kx(l) + '%', top: '0', height: '65%', zIndex: 2 }); }
     el.dataset.k = k; kb.appendChild(el); keyEl[k] = el;
   }
   const active = new Map();   // pointer -> key
@@ -328,6 +332,9 @@ function placeFace() {
   }
   $('fnav').style.display = innerWidth <= innerHeight ? 'none' : '';
   $('fW').classList.toggle('on', v === 'whole'); $('fL').disabled = v === 'A'; $('fR').disabled = v === 'C';
+  // FULL VIEW: the LCD drawn bigger, over the blank panel around it, so its text can be read
+  if (v === 'whole') { const m = mapRect(R(1830, 466, 2335, 612)); if (m) Object.assign(lcdc.style, { left: m[0] * 100 + '%', top: m[1] * 100 + '%', width: m[2] * 100 + '%', height: m[3] * 100 + '%', zIndex: 4 }); }
+  else { placeOne(lcdc, LCDR); lcdc.style.zIndex = ''; }
   sizeLabels();
 }
 function setView(v) { fview = v; try { localStorage.dss1fview = v; } catch (e) { } Lay.layout(); }
@@ -340,6 +347,9 @@ faceBox.addEventListener('pointerup', e => { if (swx === null) return; const dx 
 
 // ---- the writing, printed again so it can be read (the photo's own lettering is too small and soft)
 const LABELS = [];
+// each label also has a short form for FULL VIEW, where the machine is small: short words printed big enough to read
+const SHORT = { 'DEL/CANCEL': 'DEL', COMPARE: 'CMP', ENTER: 'ENT', 'SAMPLE': 'SMPL', 'EDIT SAMPLE': 'EDIT', 'CREATE WAVE': 'WAVE', 'MULTI SOUND': 'M.SND',
+  SYSTEM: 'SYS', 'DISK UTILITY': 'DISK', 'PROG. PARAM.': 'PROG', 'MASTER VOLUME': 'VOL', 'MASTER TUNE': 'TUNE', 'DATA ENTRY A': 'A', 'DATA ENTRY B': 'B', CURSOR: '' };
 function label(text, r, cls) { const d = document.createElement('div'); d.className = 'lbl' + (cls ? ' ' + cls : ''); d.textContent = text; place(d, r); face.appendChild(d); LABELS.push([d, r, text]); }
 const LBLN = { 0: '', 1: '', 2: '', 3: '', 20: 'NO', 22: 'YES', 13: 'SAMPLE', 14: 'EDIT SAMPLE', 15: 'CREATE WAVE', 21: 'MULTI SOUND', 28: 'MIDI', 31: 'SYSTEM', 30: 'DISK UTILITY', 29: 'PROG. PARAM.' };
 for (const [k, name, r] of PANEL) {
@@ -355,7 +365,15 @@ label('CURSOR', R(2318, 716, 2440, 740));
 function sizeLabels() {
   for (const [d, r] of LABELS) {
     if (!mapRect(r)) continue;
-    if (curView() === 'whole') { d.style.visibility = 'hidden'; continue; }
+    d.style.marginLeft = ''; d.style.transform = '';
+    if (curView() === 'whole') {   // short words, at least 9 px, allowed to spill over their place a little
+      const t = LABELS.find(x => x[0] === d)[2], sh = t in SHORT ? SHORT[t] : t;
+      if (!sh) { d.style.visibility = 'hidden'; continue; }
+      d.textContent = sh; d.style.visibility = ''; d.style.overflow = 'visible';
+      const hpx = d.offsetHeight; d.style.fontSize = Math.max(9, Math.min(14, hpx * 1.1)) + 'px';
+      continue;
+    }
+    { const t = LABELS.find(x => x[0] === d)[2]; if (d.textContent !== t) d.textContent = t; d.style.overflow = ''; }
     d.style.visibility = ''; const hpx = d.offsetHeight; if (!hpx) continue;
     let f = Math.min(16, hpx * 0.9); d.style.fontSize = f + 'px';
     d.style.transform = '';
@@ -412,7 +430,7 @@ $('legX').onclick = () => $('legpop').style.display = 'none';
 // in landscape a mode key opens its function list over the keyboard row (tap a line to run it, ✕ to close)
 window.foldOut = k => {
   const L = LEGEND.find(x => x[0] === k), box = $('fold');
-  if (!L || innerWidth <= innerHeight || curView() === 'whole') { if (box && k !== undefined && !L) {} return; }
+  if (!L || innerWidth <= innerHeight) return;
   const g = LEGS.find(x => x.el && x.title === L[1]); const list = g ? g.list : L[3];
   box.innerHTML = `<div class="fh"><b>${L[1]}</b><span>tap a function</span><button>✕</button></div><div class="fl"></div>`;
   box.querySelector('button').onclick = () => box.style.display = 'none';
