@@ -134,9 +134,12 @@ struct ToneGen {
   void cpuFetch() {   // DREQ1 in CPU read mode
     DmaChannel& c = ch[1];
     if (!c.active) return;
+    // (on the hardware the read comes back through the HC374 latch; real disk files put the first sample two words
+    // after the header end the emulator uses, a uniform two-sample shift that does not change loops or pitch)
     rdLatch = dram[c.cur & (WORDS - 1)] & 0xFFF;
     c.cur = (c.cur + 1) & (WORDS - 1);
   }
+
   uint8_t cpuReadLow() const { return (uint8_t)(rdLatch << 4); }
   uint8_t cpuReadHigh() const { return (uint8_t)(rdLatch >> 4); }
   void setMode(uint8_t v) {

@@ -17,6 +17,7 @@ int main(int argc, char** argv) {
     else if (s[0] == 'K') { int k = atoi(s.c_str() + 1); M.keyFirst[k >> 3] |= 1 << (k & 7); wait(0.003); M.keySecond[k >> 3] |= 1 << (k & 7); }
     else if (s[0] == 'U') { int k = atoi(s.c_str() + 1); M.keySecond[k >> 3] &= ~(1 << (k & 7)); wait(0.003); M.keyFirst[k >> 3] &= ~(1 << (k & 7)); }
     else if (s[0] == 'a') { int ch = s[1] - '0'; M.analogIn[ch] = atof(s.c_str() + 3); }
+    else if (s[0] == 'i') { auto img = slurp(s.substr(1)); M.disk.insert(img.data(), img.size()); }
     else if (s[0] == 'm') { std::vector<uint8_t> m; for (size_t j = 1; j + 1 < s.size(); j += 2) m.push_back((uint8_t)strtol(s.substr(j, 2).c_str(), 0, 16)); M.midiIn(m.data(), (int)m.size()); }
   }
   FILE* f = fopen(argv[3], "wb"); int n = (int)L.size(); int bytes = n * 4;
