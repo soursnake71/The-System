@@ -2,7 +2,7 @@
 // joystick, the LCD drawn from the emulated display), the fold-out pages (PLUGIN-LAYOUT.md) hold the program
 // editor, sequencer, mixer, effects rack, random generator, disk drive, MIDI and setup.
 'use strict';
-const BUILD = 8;
+const BUILD = 9;
 const $ = id => document.getElementById(id);
 let lastStatus = 0;
 let ctx = null, node = null, S = null, info = null, roms = null, inputOn = false;
@@ -159,7 +159,7 @@ function placeOne(el, r) {
 for (const [k, name, r] of PANEL) {
   const b = document.createElement('div'); b.className = 'hot'; b.title = name; place(b, r); face.appendChild(b); hot[k] = b;
   const up = () => { b.classList.remove('down'); send({ t: 'panel', k, d: 0 }); };
-  b.addEventListener('pointerdown', e => { e.preventDefault(); b.setPointerCapture(e.pointerId); b.classList.add('down'); send({ t: 'panel', k, d: 1 }); });
+  b.addEventListener('pointerdown', e => { e.preventDefault(); b.setPointerCapture(e.pointerId); b.classList.add('down'); send({ t: 'panel', k, d: 1 }); if (window.foldOut) foldOut(k); });
   b.addEventListener('pointerup', up); b.addEventListener('pointercancel', up);
 }
 const slider = {};
@@ -402,6 +402,27 @@ function openLegend(k, title, list) {
   while (f > 10 && g.scrollHeight > g.clientHeight + 1) { f -= 0.5; g.style.setProperty('--lf', f + 'px'); g.querySelectorAll('button').forEach(b => b.style.padding = f < 13 ? '4px 7px' : ''); }
 }
 $('legX').onclick = () => $('legpop').style.display = 'none';
+// in landscape a mode key opens its function list over the keyboard row (tap a line to run it, ✕ to close)
+window.foldOut = k => {
+  const L = LEGEND.find(x => x[0] === k), box = $('fold');
+  if (!L || innerWidth <= innerHeight || curView() === 'whole') { if (box && k !== undefined && !L) {} return; }
+  const g = LEGS.find(x => x.el && x.title === L[1]); const list = g ? g.list : L[3];
+  box.innerHTML = `<div class="fh"><b>${L[1]}</b><span>tap a function</span><button>✕</button></div><div class="fl"></div>`;
+  box.querySelector('button').onclick = () => box.style.display = 'none';
+  const fl = box.querySelector('.fl');
+  for (const [n, t] of list) {
+    const b = document.createElement('button'); b.innerHTML = `<b>${n ? (k === 29 ? 'F' : '') + n : '▶'}</b> ${t}`;
+    b.onclick = async () => { for (const ch of n) if (ch in NUMKEY) await tap(NUMKEY[ch]); };
+    fl.appendChild(b);
+  }
+  // the keyboard row of the view: the panel slice's bottom down to the end
+  // short lists over the keyboard row, long ones (PROGRAM PARAMETER) over the whole machine
+  const V = VIEWS[curView()], top = list.length > 12 ? 0 : V.slices[0].d[3] / V.H;
+  Object.assign(box.style, { display: 'flex', top: top * 100 + '%' });
+  let f = 14; fl.style.setProperty('--ff', f + 'px');
+  const fit = () => { while (f > 9 && fl.scrollHeight > fl.clientHeight + 1) { f -= 0.5; fl.style.setProperty('--ff', f + 'px'); } };
+  fit(); requestAnimationFrame(fit);
+};
 
 // portrait: the four sliders as bars and a two-octave keyboard under the keys
 (function () {

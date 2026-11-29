@@ -26,6 +26,11 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bg); c
 #face { overflow: hidden; }
 #fi { position: absolute; left: 0; top: 0; width: 100%; height: 100%; }
 #faceimg { display: block; width: 100%; height: 100%; pointer-events: none; }
+#fold { position: absolute; left: 0; right: 0; bottom: 0; z-index: 6; display: none; flex-direction: column; background: rgba(16, 18, 22, .96); border-top: 2px solid var(--sel); }
+#fold .fh { display: flex; gap: 8px; align-items: center; padding: 3px 6px; color: #fff; font-size: 13px; } #fold .fh span { flex: 1; color: var(--sub); font-size: 11px; }
+#fold .fh button { min-height: 26px; padding: 0 10px; }
+#fold .fl { flex: 1; display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); align-content: start; gap: 3px; padding: 0 4px 4px; overflow: hidden; }
+#fold .fl button { min-height: 0; padding: 3px 6px; font-size: var(--ff, 13px); text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } #fold .fl b { color: var(--cyan); }
 #fnav { position: absolute; left: 4px; top: 4px; z-index: 5; display: flex; gap: 3px; }
 #fnav button { min-height: 26px; padding: 0 8px; font: 700 11px/1 system-ui; background: rgba(20, 22, 26, .75); color: #eef; border-color: #556; }
 #fnav button.on { background: var(--sel); }
@@ -130,7 +135,7 @@ h3 { margin: 2px 0 6px; font-size: 12px; letter-spacing: .08em; color: var(--sub
   <div id="face"><div id="fi">
     <canvas id="faceimg"></canvas>
     <canvas id="lcdc"></canvas>
-  </div><div id="fnav"><button id="fL">◀</button><button id="fW">WHOLE</button><button id="fR">▶</button></div></div>
+  </div><div id="fold"></div><div id="fnav"><button id="fL">◀</button><button id="fW">WHOLE</button><button id="fR">▶</button></div></div>
   <div id="rail"></div>
   <div id="pages">
     <div class="page fit" id="pg-panel" data-title="DSS-1">
