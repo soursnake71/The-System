@@ -117,9 +117,10 @@
 
   // ---- placing the machine, the rail and the page
   const box = (el, x, y, w, h) => Object.assign(el.style, { left: x + 'px', top: y + 'px', width: w + 'px', height: h + 'px' });
-  const FW = 2400, FH = 876;
+  // the part of the machine on show (dss1 app.js: the whole photo, or its left or right half, bigger)
+  const FWH = () => window.faceView ? window.faceView() : [2400, 876];
   function fitFace(x, y, w, h) {
-    const s = Math.min(w / FW, h / FH), fw = Math.floor(FW * s), fh = Math.floor(FH * s);
+    const [FW, FH] = FWH(); const s = Math.min(w / FW, h / FH), fw = Math.floor(FW * s), fh = Math.floor(FH * s);
     box(face, Math.round(x + (w - fw) / 2), y, fw, fh);   // the machine starts at the top edge
   }
   function layout() {
@@ -137,7 +138,7 @@
       if (view === 'machine') { face.style.display = ''; pagesEl.style.display = 'none'; fitFace(rw, 0, vw - rw, vh); }
       else { face.style.display = 'none'; pagesEl.style.display = ''; box(pagesEl, rw, 0, vw - rw, vh); pg = page(view); }
     } else {
-      const fh = Math.round(vw * FH / FW), rh = 2 * 34 + 12;
+      const [FW, FH] = FWH(); const fh = Math.round(vw * FH / FW), rh = 2 * 34 + 12;
       face.style.display = ''; pagesEl.style.display = '';
       box(face, 0, 0, vw, fh);
       box(rail, 0, fh, vw, rh);

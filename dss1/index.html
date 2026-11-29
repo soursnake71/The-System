@@ -23,7 +23,21 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bg); c
 #start p { max-width: 520px; color: #dfe3ea; margin: 0; }
 #app { position: fixed; inset: 0; padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
 #face { position: absolute; touch-action: none; user-select: none; -webkit-user-select: none; background: #111; }
-#face img { display: block; width: 100%; height: 100%; pointer-events: none; }
+#face { overflow: hidden; }
+#fi { position: absolute; left: 0; top: 0; width: 100%; height: 100%; }
+#faceimg { display: block; width: 100%; height: 100%; pointer-events: none; }
+#fnav { position: absolute; right: 4px; top: 4px; z-index: 5; display: flex; gap: 3px; }
+#fnav button { min-height: 26px; padding: 0 8px; font: 700 11px/1 system-ui; background: rgba(20, 22, 26, .75); color: #eef; border-color: #556; }
+#fnav button.on { background: var(--sel); }
+.lbl { position: absolute; display: flex; align-items: center; justify-content: center; background: #23262c; color: #f2f3f5; font-weight: 700; letter-spacing: .02em;
+  white-space: nowrap; overflow: hidden; pointer-events: none; border-radius: 2px; line-height: 1; z-index: 3; }
+.lbl.blue { color: #8fd3ff; }
+.leg { position: absolute; cursor: pointer; z-index: 3; background: rgba(35, 38, 44, .92); border-radius: 3px; color: #cfe6ff; overflow: hidden; display: flex; flex-direction: column; justify-content: center; padding: 0 3px; }
+.leg b { color: #fff; } .leg span { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#legpop { position: fixed; inset: 0; z-index: 80; background: rgba(8, 10, 14, .88); display: none; flex-direction: column; padding: 10px; }
+#legpop h2 { margin: 0 0 6px; font-size: 18px; color: #fff; display: flex; gap: 8px; align-items: center; } #legpop h2 span { flex: 1; }
+#legpop .lg { flex: 1; display: grid; gap: 5px; align-content: start; grid-template-columns: repeat(auto-fill, minmax(min(100%, 230px), 1fr)); overflow: hidden; }
+#legpop .lg button { text-align: left; font-size: var(--lf, 15px); min-height: 0; padding: 7px 9px; } #legpop .lg button b { color: var(--cyan); margin-right: 6px; }
 #rail { position: absolute; z-index: 45; display: grid; gap: 4px; padding: 4px; background: linear-gradient(90deg, #15171b, #262a31); }
 #rail button { min-height: 0; padding: 0 2px; font: 700 10.5px/1 system-ui, sans-serif; letter-spacing: .04em; color: #1b1d22; border-radius: 5px; border: 1px solid #6c727d;
   background: linear-gradient(#f3f4f7, #c9ccd3); box-shadow: 0 2px 0 #0b0c0e, inset 0 1px 0 #fff; white-space: nowrap; overflow: hidden; }
@@ -113,10 +127,10 @@ h3 { margin: 2px 0 6px; font-size: 12px; letter-spacing: .08em; color: var(--sub
 </head>
 <body>
 <div id="app">
-  <div id="face">
-    <img id="faceimg" src="faceplate.jpg" alt="DSS-1 front panel">
+  <div id="face"><div id="fi">
+    <canvas id="faceimg"></canvas>
     <canvas id="lcdc"></canvas>
-  </div>
+  </div><div id="fnav"><button id="fL">◀</button><button id="fW">WHOLE</button><button id="fR">▶</button></div></div>
   <div id="rail"></div>
   <div id="pages">
     <div class="page fit" id="pg-panel" data-title="DSS-1">
@@ -186,6 +200,7 @@ h3 { margin: 2px 0 6px; font-size: 12px; letter-spacing: .08em; color: var(--sub
 </div>
 <div id="start"><p><b>Omega DSS-1</b><br>The Korg DSS-1 sampling synthesizer, run from its own firmware.</p><button id="go">Start</button><p class="note" id="startNote"></p></div>
 <div id="toast"></div>
+<div id="legpop"><h2><span id="legT"></span><button id="legX">CLOSE</button></h2><div class="lg" id="legL"></div></div>
 <input type="file" id="file" style="display:none">
 <script src="loupe.js"></script>
 <script src="help.js"></script>

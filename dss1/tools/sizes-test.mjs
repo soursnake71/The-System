@@ -23,6 +23,7 @@ for (const [w, h] of [[360, 780], [360, 708], [780, 360], [889, 415], [732, 336]
     });
     if (bad.length) console.log(`${w}x${h} ${v}: ${bad.join('; ')}`);
     if (v === 'machine' || v === 'mixer') await page.screenshot({ path: `${out}/${w}x${h}-${v}.png` });
+    if (v === 'machine') { await page.click('#fR'); await page.waitForTimeout(200); await page.screenshot({ path: `${out}/${w}x${h}-right.png` }); await page.click('#fL'); await page.waitForTimeout(150); }
   }
 }
 console.log('done, errors:', errs.slice(0, 3));

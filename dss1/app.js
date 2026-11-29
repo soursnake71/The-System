@@ -2,7 +2,7 @@
 // joystick, the LCD drawn from the emulated display), the fold-out pages (PLUGIN-LAYOUT.md) hold the program
 // editor, sequencer, mixer, effects rack, random generator, disk drive, MIDI and setup.
 'use strict';
-const BUILD = 2;
+const BUILD = 3;
 const $ = id => document.getElementById(id);
 let ctx = null, node = null, S = null, info = null, roms = null, inputOn = false;
 const send = m => node && node.port.postMessage(m);
@@ -138,8 +138,17 @@ const PANEL = [
 const LED = { 13: [0x40, 0x10], 14: [0x40, 0x08], 15: [0x40, 0x04], 21: [0x40, 0x02], 28: [0x40, 0x01], 29: [0x80, 0x04], 30: [0x80, 0x02], 31: [0x80, 0x01] };
 const SLIDERS = [['vol', R(1020, 600, 1080, 790)], ['tune', R(1202, 600, 1262, 790), 2], ['a', R(1388, 600, 1448, 790), 3], ['b', R(1678, 600, 1738, 790), 4]];
 const LCDR = R(1940, 506, 2232, 570), KB = R(963, 976, 3962, 1480), JOY = R(213, 1140, 383, 1310), SLOT = R(440, 1380, 900, 1490);
-const face = $('face'), hot = {};
-function place(el, r) { Object.assign(el.style, { left: r[0] * 100 + '%', top: r[1] * 100 + '%', width: r[2] * 100 + '%', height: r[3] * 100 + '%' }); }
+const face = $('fi'), faceBox = $('face'), hot = {};
+// every working part is placed in the photo's coordinates and mapped into the view on show (the whole photo, or the
+// panel's left or right half big on top with the joystick and keyboard in a row under it)
+const PLACED = new Map();
+function place(el, r) { PLACED.set(el, r); placeOne(el, r); }
+function placeOne(el, r) {
+  const m = mapRect(r);
+  if (!m) { el.style.display = 'none'; return; }
+  el.style.display = '';
+  Object.assign(el.style, { left: m[0] * 100 + '%', top: m[1] * 100 + '%', width: m[2] * 100 + '%', height: m[3] * 100 + '%' });
+}
 for (const [k, name, r] of PANEL) {
   const b = document.createElement('div'); b.className = 'hot'; b.title = name; place(b, r); face.appendChild(b); hot[k] = b;
   const up = () => { b.classList.remove('down'); send({ t: 'panel', k, d: 0 }); };
@@ -227,7 +236,7 @@ function status(m) {
   $('xInfo').textContent = m.sxPending ? `sending… (${m.sxPending} left)` : `loads completed ${m.sxOk}, errors ${m.sxErr}`;
   const d = $('dStatus'); d.textContent = m.disk ? (diskName || 'disk') + (m.disk & 2 ? ' (changed: save it to keep it)' : '') + (m.busy ? ' — drive busy' : '') : 'no disk in the drive';
 }
-let onLayout = pg => { if (S) drawLcd(); };
+let onLayout = pg => { placeFace(); if (S) drawLcd(); };
 
 // ------------------------------------------------------------------ portrait panel: the LCD and every key, big
 (function () {
@@ -240,6 +249,131 @@ let onLayout = pg => { if (S) drawLcd(); };
     g.appendChild(b);
   }
 })();
+
+// ---- bigger: views made of slices of the photo (crop pixels): src rect -> dst rect in the view
+function makeView(panel, stretch) {
+  const W = panel[2], Hb0 = W / (320 / 340 + 2999 / 504), jw = 320 * Hb0 / 340, Hb = Hb0 * (stretch || 1);   // the keys may grow taller to fill the screen
+  return { W, H: panel[3] + Hb, slices: [
+    { s: panel, d: [0, 0, W, panel[3]] },
+    { s: [120, 1040, 320, 340], d: [0, panel[3], jw, Hb] },
+    { s: [933, 956, 2999, 504], d: [jw, panel[3], W - jw, Hb] }] };
+}
+var VIEWS = { whole: { W: PW, H: PH, slices: [{ s: [0, 0, PW, PH], d: [0, 0, PW, PH] }] },
+  L: makeView([820, 410, 1630, 450]), R: makeView([2440, 410, 1616, 450]) };
+var fview = 'auto', shownView = '';
+try { fview = localStorage.dss1fview || 'auto'; } catch (e) { }
+function curView() {
+  if (fview && fview !== 'auto') return fview;
+  const w = faceBox.parentNode.clientWidth || innerWidth;   // the whole photo only on a big screen
+  return w >= 1600 ? 'whole' : 'L';
+}
+// in landscape the keyboard row grows taller (up to 1.6x) so the machine fills the height
+function fitViews() {
+  if (innerWidth <= innerHeight) { VIEWS.L = makeView([820, 410, 1630, 450]); VIEWS.R = makeView([2440, 410, 1616, 450]); return; }
+  const aspect = (innerWidth - Math.max(64, Math.min(96, innerWidth * 0.085))) / innerHeight;
+  for (const [k, p] of [['L', [820, 410, 1630, 450]], ['R', [2440, 410, 1616, 450]]]) {
+    const n = makeView(p), want = p[2] / aspect, st = Math.max(1, Math.min(1.6, (want - p[3]) / (n.H - p[3])));
+    VIEWS[k] = makeView(p, st);
+  }
+}
+function mapRect(r) {
+  if (!VIEWS) return r;   // (before the views are set up: placed again by placeFace)
+  const V = VIEWS[curView()], x = r[0] * PW, y = r[1] * PH, w = r[2] * PW, h = r[3] * PH, cx = x + w / 2, cy = y + h / 2;
+  for (const { s, d } of V.slices) {
+    if (cx < s[0] || cx > s[0] + s[2] || cy < s[1] || cy > s[1] + s[3]) continue;
+    const kx = d[2] / s[2], ky = d[3] / s[3];
+    return [(d[0] + (x - s[0]) * kx) / V.W, (d[1] + (y - s[1]) * ky) / V.H, w * kx / V.W, h * ky / V.H];
+  }
+  return null;
+}
+window.faceView = () => { fitViews(); const V = VIEWS[curView()]; return [V.W, V.H]; };
+const photo = new Image(); photo.src = 'faceplate.jpg'; photo.onload = () => { shownView = ''; placeFace(); };
+let shownH = 0;
+function placeFace() {
+  const v = curView(), V = VIEWS[v];
+  if (V.H !== shownH) { shownH = V.H; shownView = ''; }
+  Object.assign(face.style, { width: '100%', height: '100%', left: 0, top: 0 });
+  if (v !== shownView && photo.complete && photo.naturalWidth) {
+    shownView = v;
+    const cv = $('faceimg'), k = Math.min(1, 2400 / V.W); cv.width = Math.round(V.W * k); cv.height = Math.round(V.H * k);
+    const g = cv.getContext('2d'), f = photo.naturalWidth / PW;
+    for (const { s, d } of V.slices) g.drawImage(photo, s[0] * f, s[1] * f, s[2] * f, s[3] * f, d[0] * k, d[1] * k, d[2] * k, d[3] * k);
+    for (const [el, r] of PLACED) placeOne(el, r);
+  }
+  for (const [id, b] of [['fL', 'L'], ['fW', 'whole'], ['fR', 'R']]) $(id).classList.toggle('on', v === b);
+  sizeLabels();
+}
+function setView(v) { fview = v; try { localStorage.dss1fview = v; } catch (e) { } Lay.layout(); }
+$('fL').onclick = () => setView('L'); $('fR').onclick = () => setView('R'); $('fW').onclick = () => setView(curView() === 'whole' ? 'L' : 'whole');
+// swipe on the photo (not on a control) moves between the halves
+let swx = null;
+faceBox.addEventListener('pointerdown', e => { swx = (e.target === face || e.target === faceBox || e.target.id === 'faceimg') ? e.clientX : null; });
+faceBox.addEventListener('pointerup', e => { if (swx === null) return; const dx = e.clientX - swx; swx = null; if (Math.abs(dx) > 50 && curView() !== 'whole') setView(dx < 0 ? 'R' : 'L'); });
+
+// ---- the writing, printed again so it can be read (the photo's own lettering is too small and soft)
+const LABELS = [];
+function label(text, r, cls) { const d = document.createElement('div'); d.className = 'lbl' + (cls ? ' ' + cls : ''); d.textContent = text; place(d, r); face.appendChild(d); LABELS.push([d, r, text]); }
+const LBLN = { 0: '', 1: '', 2: '', 3: '', 20: 'NO', 22: 'YES', 13: 'SAMPLE', 14: 'EDIT SAMPLE', 15: 'CREATE WAVE', 21: 'MULTI SOUND', 28: 'MIDI', 31: 'SYSTEM', 30: 'DISK UTILITY', 29: 'PROG. PARAM.' };
+for (const [k, name, r] of PANEL) {
+  const t = k in LBLN ? LBLN[k] : name; if (!t) continue;
+  const wide = k >= 13 && [13, 14, 15, 21, 28, 29, 30, 31].includes(k);
+  const w = r[2] * (wide ? 2.3 : [8, 16].includes(k) ? 1.55 : 1.25), h = r[3] * 0.62;
+  label(t, [r[0] + r[2] / 2 - w / 2, r[1] - h - r[3] * 0.08, w, h]);
+}
+const SL_NAMES = ['MASTER VOLUME', 'MASTER TUNE', 'DATA ENTRY A', 'DATA ENTRY B'];
+SLIDERS.forEach(([, r], i) => { const w = r[2] * 2.8, h = (40 / PH); label(SL_NAMES[i], [r[0] + r[2] / 2 - w / 2, (465 - Y0) / PH, w, h], 'blue'); });
+label('CURSOR', R(2318, 716, 2440, 740));
+function sizeLabels() {
+  for (const [d, , t] of LABELS) {
+    if (d.style.display === 'none') continue;
+    const hpx = d.offsetHeight, wpx = d.offsetWidth; if (!hpx) continue;
+    let f = Math.max(7, hpx * 0.86); if (t.length * f * 0.68 > wpx) f = Math.max(6, wpx / (t.length * 0.68));
+    d.style.fontSize = f + 'px';
+  }
+  // each legend box: a readable size first, then as many of its lines as fit, and how many more a tap shows
+  for (const g of LEGS) {
+    const hpx = g.el.offsetHeight; if (!hpx) continue;
+    const f = Math.max(9, Math.min(13, hpx / 3.4)), n = Math.max(0, Math.floor(hpx / (f * 1.18)) - 1);
+    g.el.style.fontSize = f + 'px';
+    const shown = g.list.length > n ? Math.max(0, n - 1) : n;
+    g.el.innerHTML = `<span><b>${g.title}</b></span>` + g.list.slice(0, shown).map(([k, t]) => `<span>${k} ${t}</span>`).join('') + (g.list.length > shown ? `<span>▸ tap: all ${g.list.length}</span>` : '');
+  }
+}
+// ---- the function legend beside the mode keys: a tap shows it big, a tap on a line runs it
+const NUMKEY = { 0: 24, 1: 25, 2: 26, 3: 27, 4: 17, 5: 18, 6: 19, 7: 9, 8: 10, 9: 11 };
+const LEGEND = [
+  [13, 'SAMPLE', R(2640, 490, 3060, 545), [['', 'Choose the rate (16, 24, 32, 48 kHz) with DATA ENTRY, set the level, ENTER to sample']]],
+  [14, 'EDIT SAMPLE', R(2640, 560, 3060, 615), [['1', 'Select sample from'], ['2', 'Auto repeat']]],
+  [15, 'CREATE WAVEFORM', R(2640, 630, 3060, 685), [['1', 'Draw with slider A'], ['2', 'Harmonic synth']]],
+  [21, 'MULTI SOUND', R(2640, 700, 3060, 755), [['0', 'Get sounds (then 1–9 work on the multisound)']]],
+  [28, 'MIDI', R(2640, 770, 3060, 830), [['1', 'Channel select'], ['2', 'PGM change / mod / after touch'], ['3', 'Omni mode'], ['4', 'Local control'], ['5', 'Save MIDI parameters']]],
+  [31, 'SYSTEM', R(3220, 485, 4040, 545), [['1', 'Get system'], ['2', 'Save system'], ['3', 'Program directory'], ['4', 'Get program'], ['5', 'Get all programs'], ['6', 'Save all programs'], ['7', 'Multisound directory'], ['8', 'Erase multisound'], ['9', 'Get multisound']]],
+  [30, 'DISK UTILITY', R(3220, 556, 4040, 615), [['0', 'Format disk'], ['1', 'Protect disk'], ['2', 'Program directory'], ['3', 'Multisound directory'], ['4', 'Sound directory'], ['5', 'Delete sound'], ['6', 'Delete multisound'], ['7', 'Disk status']]],
+  [29, 'PROGRAM PARAMETER', R(3220, 628, 4040, 840), null],
+];
+const LEGS = [];
+function buildLegend() {
+for (const [k, title, r, list0] of LEGEND) {
+  const list = list0 || [['00', 'Init parameters'], ...PARAMS.filter(p => p.length > 1).reduce((a, p) => { const f = p[2].slice(1); if (!a.some(x => x[0] === f)) a.push([f, p[3]]); else a.find(x => x[0] === f)[1] += ' / ' + p[3].replace(/^(OSC|VCF|VCA|DDL-\d|Vel →|AT →) ?/, ''); return a; }, [])];
+  const el = document.createElement('div'); el.className = 'leg'; place(el, r);
+  el.innerHTML = `<span><b>${title}</b></span>` + list.slice(0, 6).map(([n, t]) => `<span>${n} ${t}</span>`).join('') + (list.length > 6 ? `<span>… ${list.length - 6} more</span>` : '');
+  el.addEventListener('click', () => openLegend(k, title, list));
+  face.appendChild(el); LEGS.push({ el, r, title, list });
+}
+}
+const tap = (k, ms) => new Promise(ok => { send({ t: 'panel', k, d: 1 }); setTimeout(() => { send({ t: 'panel', k, d: 0 }); setTimeout(ok, ms || 260); }, 140); });
+function openLegend(k, title, list) {
+  $('legT').textContent = title; const g = $('legL'); g.innerHTML = '';
+  for (const [n, t] of list) {
+    const b = document.createElement('button'); b.innerHTML = `<b>${n ? (k === 29 ? 'F' : '') + n : '▶'}</b>${t}`;
+    b.onclick = async () => { $('legpop').style.display = 'none'; await tap(k, 350); for (const ch of n) if (ch in NUMKEY) await tap(NUMKEY[ch]); };
+    g.appendChild(b);
+  }
+  $('legpop').style.display = 'flex';
+  let f = 15; g.style.setProperty('--lf', f + 'px');   // shrink until every line shows (no scrolling)
+  while (f > 10 && g.scrollHeight > g.clientHeight + 1) { f -= 0.5; g.style.setProperty('--lf', f + 'px'); g.querySelectorAll('button').forEach(b => b.style.padding = f < 13 ? '4px 7px' : ''); }
+}
+$('legX').onclick = () => $('legpop').style.display = 'none';
 
 // portrait: the four sliders as bars and a two-octave keyboard under the keys
 (function () {
@@ -633,3 +767,4 @@ $('pg-help').innerHTML = (window.HELP_HTML || '');
 midiSetup();
 for (const [id] of SLIDERS) setSlider(id, sliderVals[id]);
 if ('serviceWorker' in navigator && location.protocol === 'https:' && !window.AndroidDSS1) navigator.serviceWorker.register('sw.js').catch(() => { });
+buildLegend();
