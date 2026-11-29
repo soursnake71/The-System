@@ -2,7 +2,7 @@
 // joystick, the LCD drawn from the emulated display), the fold-out pages (PLUGIN-LAYOUT.md) hold the program
 // editor, sequencer, mixer, effects rack, random generator, disk drive, MIDI and setup.
 'use strict';
-const BUILD = 3;
+const BUILD = 4;
 const $ = id => document.getElementById(id);
 let ctx = null, node = null, S = null, info = null, roms = null, inputOn = false;
 const send = m => node && node.port.postMessage(m);
@@ -258,7 +258,8 @@ function makeView(panel, stretch) {
     { s: [120, 1040, 320, 340], d: [0, panel[3], jw, Hb] },
     { s: [933, 956, 2999, 504], d: [jw, panel[3], W - jw, Hb] }] };
 }
-var VIEWS = { whole: { W: PW, H: PH, slices: [{ s: [0, 0, PW, PH], d: [0, 0, PW, PH] }] },
+// WHOLE leaves out the plain lid above the panel
+var VIEWS = { whole: { W: PW, H: PH - 380, slices: [{ s: [0, 380, PW, PH - 380], d: [0, 0, PW, PH - 380] }] },
   L: makeView([820, 410, 1630, 450]), R: makeView([2440, 410, 1616, 450]) };
 var fview = 'auto', shownView = '';
 try { fview = localStorage.dss1fview || 'auto'; } catch (e) { }
@@ -268,9 +269,19 @@ function curView() {
   return w >= 1600 ? 'whole' : 'L';
 }
 // in landscape the keyboard row grows taller (up to 1.6x) so the machine fills the height
+function wholeView(st) {
+  const top = 580, kb = 500;   // the panel (from the top of its strip) and the keyboard / joystick / drive part
+  return { W: PW, H: top + kb * st, slices: [{ s: [0, 380, PW, top], d: [0, 0, PW, top] }, { s: [0, 960, PW, kb], d: [0, top, PW, kb * st] }] };
+}
 function fitViews() {
+  VIEWS.whole = wholeView(1);
+  if (innerWidth > innerHeight) {
+    const rail = document.body.classList.contains('folded') ? 0 : Math.max(64, Math.min(96, innerWidth * 0.085));
+    const want = PW / ((innerWidth - rail) / innerHeight);
+    VIEWS.whole = wholeView(Math.max(1, Math.min(2.6, (want - 580) / 500)));
+  }
   if (innerWidth <= innerHeight) { VIEWS.L = makeView([820, 410, 1630, 450]); VIEWS.R = makeView([2440, 410, 1616, 450]); return; }
-  const aspect = (innerWidth - Math.max(64, Math.min(96, innerWidth * 0.085))) / innerHeight;
+  const aspect = (innerWidth - (document.body.classList.contains('folded') ? 0 : Math.max(64, Math.min(96, innerWidth * 0.085)))) / innerHeight;
   for (const [k, p] of [['L', [820, 410, 1630, 450]], ['R', [2440, 410, 1616, 450]]]) {
     const n = makeView(p), want = p[2] / aspect, st = Math.max(1, Math.min(1.6, (want - p[3]) / (n.H - p[3])));
     VIEWS[k] = makeView(p, st);
@@ -323,20 +334,25 @@ for (const [k, name, r] of PANEL) {
 const SL_NAMES = ['MASTER VOLUME', 'MASTER TUNE', 'DATA ENTRY A', 'DATA ENTRY B'];
 SLIDERS.forEach(([, r], i) => { const w = r[2] * 2.8, h = (40 / PH); label(SL_NAMES[i], [r[0] + r[2] / 2 - w / 2, (465 - Y0) / PH, w, h], 'blue'); });
 label('CURSOR', R(2318, 716, 2440, 740));
+// labels shrink until they fit their place; if that is too small to read they step aside (the photo shows through)
 function sizeLabels() {
-  for (const [d, , t] of LABELS) {
-    if (d.style.display === 'none') continue;
-    const hpx = d.offsetHeight, wpx = d.offsetWidth; if (!hpx) continue;
-    let f = Math.max(7, hpx * 0.86); if (t.length * f * 0.68 > wpx) f = Math.max(6, wpx / (t.length * 0.68));
-    d.style.fontSize = f + 'px';
+  for (const [d, r] of LABELS) {
+    if (!mapRect(r)) continue;
+    d.style.visibility = ''; const hpx = d.offsetHeight; if (!hpx) continue;
+    let f = Math.min(16, hpx * 0.9); d.style.fontSize = f + 'px';
+    while (f > 7 && d.scrollWidth > d.clientWidth + 0.5) { f -= 0.5; d.style.fontSize = f + 'px'; }
+    if (d.scrollWidth > d.clientWidth + 0.5 || f < 7.5) d.style.visibility = 'hidden';
   }
-  // each legend box: a readable size first, then as many of its lines as fit, and how many more a tap shows
+  // each legend box: readable lettering first, then as many lines as fit; too small boxes stay plain (tap still opens)
   for (const g of LEGS) {
+    if (!mapRect(g.r)) continue;
     const hpx = g.el.offsetHeight; if (!hpx) continue;
-    const f = Math.max(9, Math.min(13, hpx / 3.4)), n = Math.max(0, Math.floor(hpx / (f * 1.18)) - 1);
-    g.el.style.fontSize = f + 'px';
-    const shown = g.list.length > n ? Math.max(0, n - 1) : n;
-    g.el.innerHTML = `<span><b>${g.title}</b></span>` + g.list.slice(0, shown).map(([k, t]) => `<span>${k} ${t}</span>`).join('') + (g.list.length > shown ? `<span>▸ tap: all ${g.list.length}</span>` : '');
+    if (hpx < 13 || (curView() === "whole" && LEGS.some(x => x.el.offsetHeight < 30))) { g.el.innerHTML = ""; g.el.style.background = "transparent"; continue; }   // all or none, so WHOLE stays tidy
+    g.el.style.background = '';
+    const f = Math.max(8, Math.min(13, hpx / 3.4)), rows = Math.max(1, Math.floor(hpx / (f * 1.2)));
+    g.el.style.fontSize = Math.min(f, hpx / 1.25) + 'px';
+    const n = rows - 1, shown = n <= 0 ? 0 : (g.list.length > n ? Math.max(0, n - 1) : n);
+    g.el.innerHTML = `<span><b>${g.title}</b></span>` + g.list.slice(0, shown).map(([k, t]) => `<span>${k} ${t}</span>`).join('') + (n > 0 && g.list.length > shown ? `<span>▸ tap: all ${g.list.length}</span>` : '');
   }
 }
 // ---- the function legend beside the mode keys: a tap shows it big, a tap on a line runs it
