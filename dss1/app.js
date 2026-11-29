@@ -2,7 +2,7 @@
 // joystick, the LCD drawn from the emulated display), the fold-out pages (PLUGIN-LAYOUT.md) hold the program
 // editor, sequencer, mixer, effects rack, random generator, disk drive, MIDI and setup.
 'use strict';
-const BUILD = 5;
+const BUILD = 6;
 const $ = id => document.getElementById(id);
 let ctx = null, node = null, S = null, info = null, roms = null, inputOn = false;
 const send = m => node && node.port.postMessage(m);
@@ -251,7 +251,7 @@ let onLayout = pg => { placeFace(); if (S) drawLcd(); };
 })();
 
 // ---- bigger: views made of slices of the photo (crop pixels): src rect -> dst rect in the view
-const PANELS_INIT = { A: [820, 410, 1050, 450], B: [1870, 410, 1350, 450], C: [3150, 410, 906, 450] };
+const PANELS_INIT = { A: [820, 410, 1050, 450], B: [1870, 410, 1430, 450], C: [3150, 410, 906, 450] };
 function makeView(panel, stretch) {
   const W = panel[2], Hb0 = W / (320 / 340 + 2999 / 504), jw = 320 * Hb0 / 340, Hb = Hb0 * (stretch || 1);   // the keys may grow taller to fill the screen
   return { W, H: panel[3] + Hb, slices: [
@@ -272,7 +272,7 @@ function curView() {
 }
 // the panel in three closer views, each with the joystick and keyboard as a slim row under it (the keys keep their
 // own proportions; the room goes to the buttons)
-const PANELS = { A: [820, 410, 1050, 450], B: [1870, 410, 1350, 450], C: [3150, 410, 906, 450] }, ORDER = ['A', 'B', 'C'];
+const PANELS = { A: [820, 410, 1050, 450], B: [1870, 410, 1430, 450], C: [3150, 410, 906, 450] }, ORDER = ['A', 'B', 'C'];
 function fitViews() {
   for (const k of ORDER) VIEWS[k] = makeView(PANELS[k]);
   const H = PH - 380;
