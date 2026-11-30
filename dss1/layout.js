@@ -9,7 +9,7 @@
   const PAGES = [...document.querySelectorAll('#pages .page')];
   const page = n => $('pg-' + n);
   const KEYS = [['FOLD', 'fold'], ['MACHINE', 'machine'], ['PROGRAM', 'program'], ['SEQ', 'seq'], ['MIXER', 'mixer'], ['FX', 'fx'],
-    ['RANDOM', 'random'], ['DISK', 'disk'], ['MIDI', 'midi'], ['SETUP', 'setup'], ['HELP', 'help'], ['ZOOM', 'zoom']];
+    ['RANDOM', 'random'], ['SOUNDS', 'disk'], ['MIDI', 'midi'], ['SETUP', 'setup'], ['HELP', 'help'], ['ZOOM', 'zoom']];
   let view = 'machine', folded = false, land = true;
   try { view = localStorage.dss1view || 'machine'; folded = localStorage.dss1fold === '1'; } catch (e) { }
   if (!KEYS.some(k => k[1] === view) || view === 'fold' || view === 'zoom') view = 'machine';

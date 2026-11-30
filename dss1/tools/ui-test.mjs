@@ -19,15 +19,8 @@ await fc.setFiles(zip);
 await page.waitForTimeout(1500);
 const lcd = () => page.evaluate(() => S ? S.lcd.slice(0, 20) + '|' + S.lcd.slice(20) : '-');
 await page.evaluate(() => Lay.show('machine'));
-await page.waitForTimeout(9000);
-console.log('after boot:', await lcd());
-await page.evaluate(() => document.getElementById('dPresets').click());
-await page.waitForTimeout(500);
-const press = async k => { await page.evaluate(k => { const el = [...document.querySelectorAll('.hot')].find(h => h.title === k); const r = el.getBoundingClientRect(); const o = { bubbles: true, clientX: r.x + r.width / 2, clientY: r.y + r.height / 2, pointerId: 1 }; el.dispatchEvent(new PointerEvent('pointerdown', o)); setTimeout(() => el.dispatchEvent(new PointerEvent('pointerup', o)), 150); }, k); await page.waitForTimeout(450); };
-await press('1'); await press('ENTER'); await press('YES ▶');
-for (let i = 0; i < 40; i++) { await page.waitForTimeout(1000); const l = await lcd(); if (/Completed|Incomplete|ERROR|Not/i.test(l)) { console.log('load:', l, i + 's'); break; } }
-await press('SYSTEM');
-await page.waitForTimeout(800);
+// a fresh start puts the presets disk in and loads system A by itself
+for (let i = 0; i < 45; i++) { await page.waitForTimeout(1000); if (/^SYSA P/.test(await lcd())) { console.log('loaded by itself:', i + 's'); break; } }
 console.log('play mode:', await lcd());
 await page.evaluate(() => { send({ t: 'key', k: 24, v: 100, d: 1 }); send({ t: 'key', k: 28, v: 100, d: 1 }); send({ t: 'key', k: 31, v: 100, d: 1 }); });
 await page.waitForTimeout(900);

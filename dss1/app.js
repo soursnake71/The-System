@@ -2,7 +2,7 @@
 // joystick, the LCD drawn from the emulated display), the fold-out pages (PLUGIN-LAYOUT.md) hold the program
 // editor, sequencer, mixer, effects rack, random generator, disk drive, MIDI and setup.
 'use strict';
-const BUILD = 15;
+const BUILD = 16;
 const $ = id => document.getElementById(id);
 let lastStatus = 0;
 let ctx = null, node = null, S = null, info = null, roms = null, inputOn = false;
@@ -68,7 +68,7 @@ async function chooseRoms() {
 function useRoms(v) {
   if (!roms || !roms[v]) return;
   try { localStorage.dss1os = v; } catch (e) { }
-  if (node) send({ t: 'roms', roms: roms[v].slice().buffer });
+  if (node) { send({ t: 'roms', roms: roms[v].slice().buffer }); if (!S || !S.disk) firstSounds(); }
   drawVers();
 }
 function drawVers() {
@@ -91,6 +91,7 @@ async function start() {
   let v = ''; try { v = localStorage.dss1os || ''; } catch (e) { }
   if (roms && !roms[v]) v = Object.keys(roms).sort().pop();
   let snap = null; try { if (localStorage.dss1keep !== '0') snap = await dbGet('snap'); } catch (e) { }
+  restored = !!(snap && roms);
   send({ t: 'wasm', bytes: wasm, roms: roms && roms[v] ? roms[v].slice().buffer : null, snap: snap && roms ? snap : null });
   if (!roms) { Lay.show('setup'); toast('Load your DSS-1 ROMs (the zip, or IC12 IC15 IC18 IC19) in SETUP', 6000); }
   drawVers();
@@ -108,7 +109,8 @@ $('go').onclick = () => start().catch(e => { $('start').style.display = ''; $('s
 
 function onMsg(m) {
   switch (m.t) {
-    case 'ready': info = m; $('uVer').textContent = roms ? m.version : 'no ROMs loaded'; buildRack(); send({ t: 'diskList' }); send({ t: 'rackDescribe' }); setTimeout(() => send({ t: 'readProgram' }), 9000); break;
+    case 'ready': info = m; $('uVer').textContent = roms ? m.version : 'no ROMs loaded'; buildRack(); send({ t: 'diskList' }); send({ t: 'rackDescribe' }); setTimeout(() => { send({ t: 'readProgram' }); send({ t: 'names' }); }, 9000);
+      if (roms && !restored) firstSounds(); break;
     case 'version': $('uVer').textContent = m.version; break;
     case 'error': toast('Engine error: ' + m.msg, 8000); break;
     case 'status': S = m; lastStatus = Date.now(); status(m); break;
@@ -247,6 +249,8 @@ function status(m) {
   $('xInfo').textContent = m.sxPending ? `sending… (${m.sxPending} left)` : `loads completed ${m.sxOk}, errors ${m.sxErr}`;
   loadAvg = loadAvg * 0.95 + (m.load || 0) * 0.05;
   if (Lay.view === 'setup') $('uDiag').textContent = `audio ${ctx ? ctx.state : '-'} ${ctx ? ctx.sampleRate : ''} Hz · machine load ${Math.round(loadAvg * 100)}% · LCD "${m.lcd.slice(0, 20).trim()} | ${m.lcd.slice(20).trim()}" · LEDs ${m.leds.toString(16)} · build ${BUILD}`;
+  if (m.progNames) { progNames = m.progNames; msNames = m.msNames; }
+  soundsTick(m);
   const d = $('dStatus'); d.textContent = m.disk ? (diskName || 'disk') + (m.disk & 2 ? ' (changed: save it to keep it)' : '') + (m.busy ? ' — drive busy' : '') : 'no disk in the drive';
 }
 let onLayout = pg => { placeFace(); if (S) drawLcd(); };
@@ -751,16 +755,82 @@ const _onLayout = onLayout; onLayout = pg => { _onLayout(pg); if (pg && pg.id ==
 // ------------------------------------------------------------------ DISK
 let diskName = '';
 $('dLoad').onclick = async () => { const [f] = await pick('.img,.dd,.dsk,.hfe,.ima,*'); if (!f) return; diskName = f.name.replace(/\.[^.]+$/, ''); send({ t: 'disk', bytes: await f.arrayBuffer(), name: f.name }); };
-$('dPresets').onclick = async () => { const b = await (await fetch('presets/OMEGA.img')).arrayBuffer(); diskName = 'OMEGA'; send({ t: 'disk', bytes: b, name: 'Omega presets (4 systems)' }); toast('Omega presets disk in: on the machine press SYSTEM, 1, ENTER, YES', 5000); };
+async function presetsIn(quiet) { const b = await (await fetch('presets/OMEGA.img')).arrayBuffer(); diskName = 'OMEGA'; send({ t: 'disk', bytes: b, name: quiet ? '' : 'Omega presets (4 systems)' }); }
+$('dPresets').onclick = async () => { await presetsIn(); toast('Omega presets disk in: pick a system under SOUNDS (or on the machine: SYSTEM, 1, ENTER, YES)', 5000); };
 $('dBlank').onclick = () => { diskName = 'new'; send({ t: 'blank' }); toast('A blank disk: format it with DISK UTILITY 0', 4000); };
 $('dEject').onclick = () => send({ t: 'eject' });
 let prot = false; $('dProt').onclick = () => { prot = !prot; $('dProt').classList.toggle('on', prot); send({ t: 'protect', on: prot ? 1 : 0 }); };
 $('dSave').onclick = () => send({ t: 'diskGet', hfe: 0 }); $('dSaveH').onclick = () => send({ t: 'diskGet', hfe: 1 });
+// ------------------------------------------------------------------ SOUNDS: what is playing and where it comes from
+let restored = false, diskFiles = [], progNames = null, msNames = [], sndKey = '', loaderWas = 0, loadingSys = '';
+const SYSDESC = { OMEGA: ['analog waves', 'keys, bells, mallets', 'strings, pads, choirs', 'bass, leads, drums, fx'] };
+// a fresh start (no memory kept): the presets disk goes in and its first system is loaded, so there is something to play
+function firstSounds() { setTimeout(async () => { if (S && S.disk) return; await presetsIn(true); setTimeout(() => loadSystem(0), 800); }, 7000); }
+function loadSystem(i) { loadingSys = String.fromCharCode(65 + i); send({ t: 'loadSystem', letter: i }); toast('Loading system ' + loadingSys + ' from the disk… (about 10 seconds)', 4000); drawSounds(true); }
+function lcdNow() {
+  if (!S) return null; const t = S.lcd.slice(0, 20);
+  let m = /^SYS([A-Z]) P(\d{1,2}) ?:(.*)$/.exec(t); if (m) return { sys: m[1], prog: +m[2] - 1, name: m[3].trim() };
+  m = /^PLAY SOUND:(.*)$/.exec(t); if (m) return { host: true, name: m[1].trim() };
+  return null;
+}
+const sysLetters = () => diskFiles.filter(n => /\.SPG$/.test(n)).map((n, i) => { const d = /^SYS(\d+)/.exec(n); return d ? +d[1] - 1 : i; }).sort((a, b) => a - b);
+function pickProgram(n) {
+  n = (n + 32) % 32;
+  const inSystem = S && (S.leds & 0x80) && (S.leds & 0x01);
+  if (inSystem) { send({ t: 'panel', k: 31, d: 1 }); setTimeout(() => send({ t: 'panel', k: 31, d: 0 }), 120); }
+  setTimeout(() => { send({ t: 'progChange', n }); setTimeout(() => send({ t: 'readProgram' }), 500); }, inSystem ? 700 : 0);
+}
+$('snPrev').onclick = () => { const c = lcdNow(); pickProgram(c && !c.host ? c.prog - 1 : 0); };
+$('snNext').onclick = () => { const c = lcdNow(); pickProgram(c && !c.host ? c.prog + 1 : 0); };
+function soundsTick(m) {
+  const busy = m.loader ? m.loader[0] : 0, res = m.loader ? m.loader[1] : 0;
+  if (loaderWas && !busy) { loadingSys = '';
+    if (res === 2) toast('System loaded: tap a program under SOUNDS, or play', 3000);
+    else if (res === -1) toast(m.disk ? 'That system is not on this disk' : 'No disk in the drive', 3500);
+    else if (res === -2) toast('The disk could not be read', 3500); }
+  loaderWas = busy;
+  const c = lcdNow(); if (c && c.sys && c.sys !== soundsTick.sys) { soundsTick.sys = c.sys; send({ t: 'names' }); }
+  if (Lay.view === 'disk') drawSounds();
+}
+function drawSounds(force) {
+  const c = lcdNow(), sys = sysLetters(), key = JSON.stringify([c, sys, progNames, msNames, loadingSys, diskName, S && S.disk, prog && [prog[60], prog[61]]]);
+  if (!force && key === sndKey) return; sndKey = key;
+  const desc = SYSDESC[diskName] || [], ms = i => (msNames[i] || '').trim();
+  // where it comes from
+  let w;
+  if (loadingSys) w = `Loading system ${loadingSys} from the disk into the machine's memory…`;
+  else if (c && c.host) w = `<b>${c.name}</b> — made here (random or sent by SysEx), not stored in the machine. Keep it: RANDOM ▸ Write to program, then save the system to disk.`;
+  else if (c) {
+    const sp = prog ? [ms(prog[60]), ms(prog[61])].filter(Boolean) : [];
+    const ds = desc[c.sys.charCodeAt(0) - 65];
+    w = `From <b>system ${c.sys}</b>${ds ? ' (' + ds + ')' : ''}, in the machine's memory${S && S.disk ? ', loaded from the disk ' + (diskName === 'OMEGA' ? '“Omega presets”' : diskName ? '“' + diskName + '”' : 'in the drive') : ''}` +
+      (sp.length ? ` · plays multisound${sp.length > 1 && sp[0] !== sp[1] ? 's <b>' + sp.join(' + ') : ' <b>' + sp[0]}</b>` : '') + '.';
+  } else w = S && (S.leds & 0x80) && (S.leds & 0x01) ? 'The machine is in SYSTEM mode. Load a system below, or tap a program (that goes back to PLAY).' : 'The machine is in an edit or utility mode: tap a program to go back to playing.';
+  $('snWhere').innerHTML = w;
+  $('snCur').textContent = c ? (c.host ? c.name : `${c.sys}  ${String(c.prog + 1).padStart(2, '0')}  ${c.name}`) : '—';
+  // the systems on the disk
+  const sEl = $('snSys'); sEl.innerHTML = '';
+  if (!S || !S.disk) { const b = document.createElement('button'); b.className = 'big on'; b.textContent = 'Put in the Omega presets disk'; b.onclick = async () => { await presetsIn(); }; sEl.appendChild(b); $('snSysNote').textContent = 'Or your own disk: Insert disk file below.'; }
+  else if (!sys.length) $('snSysNote').textContent = 'No systems on this disk (it may hold only programs or multisounds: load those on the machine with SYSTEM 4 / 5 / 7).';
+  else {
+    for (const i of sys) { const L = String.fromCharCode(65 + i), b = document.createElement('button'); b.className = 'big' + (c && c.sys === L ? ' on' : ''); b.innerHTML = `System ${L}${desc[i] ? '<br><small>' + desc[i] + '</small>' : ''}`; b.onclick = () => loadSystem(i); if (loadingSys) b.disabled = true; sEl.appendChild(b); }
+    $('snSysNote').textContent = 'Loading a system replaces all 32 programs and the multisounds in the machine’s memory (as SYSTEM 1 does on the real one).';
+  }
+  // the 32 programs
+  $('snProgH').textContent = c && c.sys ? `Programs in memory (system ${c.sys})` : 'Programs in memory';
+  const g = $('snProgs'); g.innerHTML = '';
+  for (let i = 0; i < 32; i++) { const b = document.createElement('button'); const n = progNames ? progNames[i].trim() : ''; b.textContent = String(i + 1).padStart(2, '0') + ' ' + (n || '·'); if (c && !c.host && c.prog === i) b.className = 'cur'; b.onclick = () => pickProgram(i); g.appendChild(b); }
+  // the multisounds
+  const used = prog ? [prog[60], prog[61]] : [];
+  $('snMs').innerHTML = msNames.length ? msNames.map((n, i) => `<span class="chip${used.includes(i) ? ' used' : ''}">${i + 1} ${n.trim()}</span>`).join('') : '<span class="note">not known yet (load a system)</span>';
+  Lay.soon('disk');
+}
 function drawFiles(m) {
   const el = $('dFiles');
-  if (!m.present) { el.textContent = 'no disk'; return; }
-  const rows = m.text.trim().split('\n').filter(Boolean);
-  el.innerHTML = rows.length ? rows.map(r => { const [n, s] = r.split(' '); return `<span class="lcdbox" style="display:inline-block;margin:2px">${n.replace(/ +\./, '.')} · ${s}K</span>`; }).join('') : 'empty (or not formatted)';
+  if (!m.present) { el.textContent = 'no disk'; diskFiles = []; drawSounds(true); return; }
+  const rows = m.text.trim().split('\n').filter(Boolean).map(r => { const k = r.lastIndexOf(' '); return [r.slice(0, k).replace(/ +\./, '.'), r.slice(k + 1)]; });
+  diskFiles = rows.map(r => r[0]); drawSounds(true);
+  el.innerHTML = rows.length ? rows.map(([n, s]) => `<span class="lcdbox" style="display:inline-block;margin:2px">${n} · ${s}K</span>`).join('') : 'empty (or not formatted)';
   Lay.soon('disk');
 }
 let iFs = 0, iLoop = false;

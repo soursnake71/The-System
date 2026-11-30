@@ -94,6 +94,11 @@ h3 { margin: 2px 0 6px; font-size: 12px; letter-spacing: .08em; color: var(--sub
 .prow .val, .lcdbox { font: 700 13px/1 ui-monospace, Menlo, Consolas, monospace; background: var(--lcd); color: var(--lcdt); border-radius: 4px; padding: 7px 6px; text-align: center; white-space: nowrap; overflow: hidden; }
 .prow button { padding: 0; min-height: 30px; }
 .grid { display: grid; gap: 4px; }
+.pgrid { display: grid; gap: 3px; grid-template-columns: repeat(auto-fill, minmax(76px, 1fr)); }
+.pgrid button { min-height: 0; height: 29px; padding: 1px 3px; font: 700 11px/1.1 ui-monospace, Menlo, Consolas, monospace; text-align: left; white-space: nowrap; overflow: hidden; }
+.pgrid button.cur { background: var(--sel); color: #fff; border-color: var(--sel); }
+.chip { display: inline-block; margin: 2px; padding: 4px 6px; border-radius: 4px; background: var(--key); border: 1px solid var(--keyb); font: 700 12px/1 ui-monospace, Menlo, Consolas, monospace; }
+.chip.used { background: var(--lcd); color: var(--lcdt); }
 .pick { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 4px; }
 .pick button { text-align: left; font-size: 12px; min-height: 30px; }
 .note { color: var(--sub); font-size: 12px; }
@@ -175,7 +180,12 @@ h3 { margin: 2px 0 6px; font-size: 12px; letter-spacing: .08em; color: var(--sub
       </section>
       <section><h3>Keep</h3><div class="row"><button id="rWrite">Write to program</button><input type="number" id="rWriteNo" min="1" max="32" value="32" style="width:64px"><span class="note">then save the system to disk (SYSTEM F2) to keep it.</span></div></section>
     </div>
-    <div class="page" id="pg-disk" data-title="DISK">
+    <div class="page" id="pg-disk" data-title="SOUNDS">
+      <section><div class="row" style="margin:0"><button id="snPrev" class="big">◀</button><span class="lcdbox" id="snCur" style="flex:1;font-size:16px"></span><button id="snNext" class="big">▶</button></div>
+        <div class="note" id="snWhere" style="line-height:1.3;margin-top:4px"></div></section>
+      <section><h3 id="snProgH">Programs in memory</h3><div id="snProgs" class="pgrid"></div></section>
+      <section><h3>Systems on the disk</h3><div class="row" id="snSys"></div><p class="note" id="snSysNote"></p></section>
+      <section><h3>Multisounds in memory (the raw sounds the programs use)</h3><div id="snMs"></div><p class="note">Program names ending -S, -B, -W are soft, bright and wide variations of the sound with that name.</p></section>
       <section><h3>Drive</h3><div class="lcdbox" id="dStatus">no disk</div>
         <div class="row"><button id="dLoad" class="big">Insert disk file…</button><button id="dPresets" class="big">Omega presets disk</button><button id="dBlank">Blank disk</button><button id="dEject">Eject</button><button id="dProt">Write protect</button></div>
         <div class="row"><button id="dSave">Save disk as .img</button><button id="dSaveH">Save as .hfe (Gotek)</button></div>

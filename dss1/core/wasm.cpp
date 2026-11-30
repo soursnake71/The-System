@@ -51,6 +51,16 @@ EXPORT int ds_program_seq() { return D->progValid ? D->progSeq : 0; }
 EXPORT void ds_random_sound(int seed, int nms) { D->randomSound((uint32_t)seed, nms); }
 EXPORT void ds_random_fx(int seed) { D->randomFx((uint32_t)seed); }
 EXPORT void ds_set_channel(int ch) { D->midiCh = ch & 15; }
+// going through the sounds: pick a program, load a system from the disk, and the names the machine reports
+EXPORT void ds_program_change(int n) { D->programChange(n); }
+EXPORT void ds_load_system(int letter) { D->loadSystem(letter); }
+EXPORT int ds_loader_result() { return D->ld.result; }
+EXPORT int ds_loader_busy() { return D->ld.state; }
+EXPORT void ds_request_names() { D->requestNames(); }
+EXPORT int ds_names_seq() { return D->namesSeq; }
+EXPORT const char* ds_prog_names() { return &D->progNames[0][0]; }   // 32 x 9 (8 letters and a 0)
+EXPORT int ds_ms_count() { return D->msCount; }
+EXPORT const char* ds_ms_names() { return &D->msNames[0][0]; }       // 64 x 9
 // the display
 EXPORT const char* ds_lcd() { static char t[48]; D->M.lcd.text(t); t[40] = 0; return t; }
 EXPORT int ds_lcd_cursor() { return D->M.lcd.cursorPos(); }

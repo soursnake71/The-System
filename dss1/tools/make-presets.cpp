@@ -144,9 +144,26 @@ struct P {
   P& eq(int bass, int treble) { g.p[O_BASS] = (uint8_t)(bass + 4); g.p[O_TREBLE] = (uint8_t)(treble + 4); return *this; }
 };
 
+// the programs after the hand-made ones are variations of them (soft, bright, wide), each with its own name, so all
+// 32 places hold a different sound
+static Program variation(const Program& b, int kind) {
+  Program g = b; uint8_t* p = g.p; auto cl = [](int v, int lo, int hi) { return (uint8_t)std::max(lo, std::min(hi, v)); };
+  static const char* tag[] = {"SF", "BR", "WD"};
+  if (kind == 0) { p[6] = cl(p[6] - 25, 12, 127); p[7] = cl(p[7] * 6 / 10, 0, 63); p[21] = cl(p[21] + 12, 0, 40); p[26] = cl(p[26] + 10, 0, 50); p[13] = cl(p[13] + 8, 0, 45); }
+  else if (kind == 1) { p[6] = cl(p[6] + 25, 0, 118); p[8] = cl(p[8] + 10, 0, 48); p[7] = cl(p[7] + 10, 0, 63); p[42] = cl(p[42] + 2, 0, 12); }
+  else { p[67] = cl(p[67] + 10, 0, 63); p[46] = 25; p[47] = 0; p[48] = 0; p[49] = 9; p[50] = 0; p[51] = 40; p[44] = cl(p[44], 8, 30); p[45] = cl(p[45], 8, 30);
+         p[53] = 31; p[54] = 0; p[55] = 0; p[56] = 9; p[57] = 0; p[58] = 40; p[52] = 0; p[59] = 1; }
+  // name: the base shortened word by word to 6 letters, then -S (soft), -B (bright) or -W (wide)
+  std::vector<std::string> w; { std::string cur; for (char c : std::string(b.name, 8)) { if (c == ' ') { if (!cur.empty()) w.push_back(cur); cur.clear(); } else cur += c; } if (!cur.empty()) w.push_back(cur); }
+  auto joined = [&] { std::string j; for (auto& x : w) j += (j.empty() ? "" : " ") + x; return j; };
+  while (joined().size() > 6) { size_t L = 0; for (size_t i = 1; i < w.size(); i++) if (w[i].size() >= w[L].size()) L = i; if (w[L].size() <= 1) break; w[L].pop_back(); }
+  std::string n = joined(); n.resize(6, ' '); n += '-'; n += tag[kind][0]; std::memcpy(g.name, n.data(), 8);
+  return g;
+}
 static void finish(SystemDisk& sd, int sys, std::vector<P>& ps) {
+  const int n = (int)ps.size();
   for (int i = 0; i < 32; i++) {
-    Program g = i < (int)ps.size() ? ps[i].g : ps[i % ps.size()].g;
+    Program g = i < n ? ps[i].g : variation(ps[(i - n) % n].g, ((i - n) / n) % 3);
     int mi = 0;
     for (int o : {g.p[O_MS1], g.p[O_MS2]}) if (o < (int)sd.ms[sys].size()) mi = std::max(mi, sd.ms[sys][o].maxInterval());
     g.p[O_MAXBEND] = (uint8_t)std::max(0, 12 - mi);

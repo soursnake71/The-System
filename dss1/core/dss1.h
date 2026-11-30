@@ -105,6 +105,11 @@ struct Dss1 {
   std::vector<std::vector<uint8_t>> sxCaptured;   // complete SysEx messages from the machine (for .syx export)
   uint32_t rng = 0x1234567;
   std::vector<float> aux, bL, bR;
+  // what is in the machine's memory, from its own replies: program names (SysEx 46) and the multisound list (45)
+  char progNames[32][9] = {}; int namesSeq = 0;
+  int msCount = -1; char msNames[64][9] = {};
+  // the one-tap loader: drives the panel as a person would (SYSTEM, 1, A up/down to the system, ENTER, YES)
+  struct Loader { int state = 0; int target = 0; double t = 0, wait = 0; int key = -1; double keyLeft = 0; int tries = 0; int result = 0; } ld;
 
   Dss1() { for (int i = 0; i < 8; i++) { vol[i] = 0.8f; pan[i] = (i - 3.5f) / 3.5f * 0.6f; rev[i] = 0.15f; dly[i] = 0.0f; } }
   void prepare(double rate, int block) {
@@ -174,6 +179,8 @@ struct Dss1 {
       if (sxIn[1] == 0x42 && sxIn[3] == 0x0B) {
         uint8_t fn = sxIn[4];
         if (fn == 0x23 || fn == 0x24 || fn == 0x21 || fn == 0x22) { if (sxAwait) { sxWait = std::min(sxWait, (int)(0.05 * fs)); sxAwait = false; } if (fn == 0x23 || fn == 0x21) sxOk++; else sxErr++; }
+        if (fn == 0x46 && sxIn.size() >= 5 + 256) { for (int k = 0; k < 32; k++) { for (int i = 0; i < 8; i++) progNames[k][i] = (char)sxIn[5 + k * 8 + i]; progNames[k][8] = 0; } namesSeq++; }
+        if (fn == 0x45 && sxIn.size() >= 6) { int c = std::min<int>(sxIn[5], 64); if (sxIn.size() >= (size_t)(6 + c * 14)) { msCount = c; for (int k = 0; k < c; k++) { for (int i = 0; i < 8; i++) msNames[k][i] = (char)sxIn[6 + k * 14 + i]; msNames[k][8] = 0; } namesSeq++; } }
         if (fn == 0x40 && sxIn.size() >= 86) { std::memcpy(prog, &sxIn[5], 80); progValid = true; progSeq++; }
         else sxCaptured.push_back(sxIn);
         if (sxCaptured.size() > 300) sxCaptured.erase(sxCaptured.begin());
@@ -188,14 +195,52 @@ struct Dss1 {
     sendSysex(sysex(midiCh, 0x41, d, false));
   }
 
+  // ---- going through the sounds ----
+  void programChange(int n) { uint8_t m[2] = {(uint8_t)(0xC0 | midiCh), (uint8_t)(n & 31)}; M.midiIn(m, 2); }
+  void requestNames() { sendSysex(sysex(midiCh, 0x17, {}, false)); sendSysex(sysex(midiCh, 0x16, {}, false)); }
+  bool systemLed() const { uint8_t l = M.ramA[0x1902]; return (l & 0x80) && (l & 0x01); }
+  std::string lcdLine(int r) { char t[41]; M.lcd.text(t); return std::string(t + 20 * r, 20); }
+  // load system letter 0..25 (A..Z) from the disk in the drive; ld.result: 1 loading, 2 done, -1 no such system / no disk, -2 load failed
+  void loadSystem(int letter) { ld = Loader(); ld.state = 1; ld.target = letter; ld.result = 1; }
+  void tap(int k) { ld.key = k; ld.keyLeft = 0.12; ld.wait = 0.45; M.panel[k >> 3] &= (uint8_t)~(1 << (k & 7)); }
+  void loaderTick(double dt) {
+    if (ld.key >= 0) { ld.keyLeft -= dt; if (ld.keyLeft <= 0) { M.panel[ld.key >> 3] |= (uint8_t)(1 << (ld.key & 7)); ld.key = -1; } return; }
+    if (!ld.state) return;
+    ld.t += dt;
+    if (ld.wait > 0) { ld.wait -= dt; return; }
+    auto fail = [&](int r) { ld.state = 0; ld.result = r; };
+    switch (ld.state) {
+      case 1: if (!M.disk.present) { fail(-1); break; } if (!systemLed()) tap(31); ld.state = 2; break;   // SYSTEM mode
+      case 2: tap(25); ld.state = 3; ld.t = 0; break;                                                     // 1: GET SYSTEM
+      case 3: {
+        std::string a = lcdLine(0); size_t p = a.find("SYSTEM:");
+        if (p == std::string::npos || p + 8 >= a.size()) { if (ld.t > 3) fail(-1); break; }
+        int cur = a[p + 8] - 'A';
+        if (cur == ld.target) { tap(12); ld.state = 4; break; }                                          // ENTER
+        if (++ld.tries > 40) { tap(20); fail(-1); break; }
+        tap(cur < ld.target ? 0 : 1);                                                                      // A up / down
+        break;
+      }
+      case 4: tap(22); ld.state = 5; ld.t = 0; break;                                                     // YES
+      case 5: {
+        std::string a = lcdLine(0) + lcdLine(1);
+        if (a.find("Completed") != std::string::npos) { tap(31); ld.state = 6; break; }                    // back to PLAY
+        if (a.find("rror") != std::string::npos || ld.t > 120) fail(-2);
+        break;
+      }
+      case 6: requestNames(); ld.state = 0; ld.result = 2; break;
+    }
+  }
+
   // ---- random sound / random effects ----
+  unsigned randomCount = 0;
   uint32_t rnd() { rng ^= rng << 13; rng ^= rng >> 17; rng ^= rng << 5; return rng; }
   int rr(int lo, int hi) { return lo + (int)(rnd() % (uint32_t)(hi - lo + 1)); }
   void randomSound(uint32_t seed, int msCount) {
     if (seed) rng = seed | 1;
     Program g; initProgram(g); uint8_t* p = g.p;
     if (progValid) std::memcpy(p, prog, 80);
-    int n = msCount > 0 ? msCount : 1;
+    int n = this->msCount > 0 ? this->msCount : (msCount > 0 ? msCount : 1);
     p[60] = (uint8_t)rr(0, n - 1); p[61] = (uint8_t)rr(0, n - 1);
     int mix = rr(0, 10) * 10; p[0] = (uint8_t)mix; p[1] = (uint8_t)(100 - mix);
     p[65] = (uint8_t)rr(0, 2); p[66] = (uint8_t)rr(0, 2); p[67] = (uint8_t)(rr(0, 3) ? rr(0, 12) : 0); p[68] = (uint8_t)(rr(0, 4) ? 0 : (rr(0, 1) ? 7 : 5));
@@ -210,7 +255,9 @@ struct Dss1 {
     p[64] = (uint8_t)(rr(0, 9) == 0 ? rr(0, 3) : 4);
     if (p[62] < p[40]) p[40] = p[62];
     randomFxInto(p);
+    // the machine takes a program dump only with its 8-letter name after the 80 bytes (service manual: 88 bytes received)
     std::vector<uint8_t> d(p, p + 80);
+    char nm[9]; std::snprintf(nm, sizeof nm, "RANDOM%02u", (unsigned)(++randomCount % 100)); for (int i = 0; i < 8; i++) d.push_back((uint8_t)nm[i]);
     sendSysex(sysex(midiCh, 0x40, d, false));
     std::memcpy(prog, p, 80); progValid = true; progSeq++;
   }
@@ -307,6 +354,7 @@ struct Dss1 {
     float pk[8] = {}, opk[2] = {};
     if (M.eqBass != eqBs) { eqBs = M.eqBass; for (auto& e : eqB) e.set(fs, 150, eqBs * 1.5, false); }
     if (M.eqTreble != eqTs) { eqTs = M.eqTreble; for (auto& e : eqT) e.set(fs, 6000, eqTs * 1.5, true); }
+    loaderTick(n / fs);
     for (int i = 0; i < n; i++) {
       tickContacts(); pumpSysex();
       float l = 0, r = 0, sumMono = 0, sendR = 0, sendD = 0;

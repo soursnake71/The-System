@@ -40,6 +40,9 @@ class DSS1Processor extends AudioWorkletProcessor {
       case 'random': x.ds_random_sound(m.seed, m.nms || 16); break;
       case 'randomFx': x.ds_random_fx(m.seed); this.describeAll(); break;
       case 'channel': x.ds_set_channel(m.ch); break;
+      case 'progChange': x.ds_program_change(m.n); break;
+      case 'loadSystem': x.ds_load_system(m.letter); break;
+      case 'names': x.ds_request_names(); break;
       case 'disk': { const n = this.put(m.bytes); const ok = x.ds_disk_insert(n); this.port.postMessage({ t: 'diskIn', ok, name: m.name }); this.list(); break; }
       case 'blank': x.ds_disk_blank(); this.port.postMessage({ t: 'diskIn', ok: 1, name: 'blank disk' }); this.list(); break;
       case 'eject': x.ds_disk_eject(); this.port.postMessage({ t: 'diskIn', ok: 1, name: '' }); break;
@@ -79,6 +82,8 @@ class DSS1Processor extends AudioWorkletProcessor {
     const sl = x.ds_song_get(); s.songList = Array.from(new Uint8Array(b, x.ds_scratch(), sl));
     s.mix = []; for (let v = 0; v < 9; v++) { const r = []; for (let w = 0; w < 6; w++) r.push(x.ds_mix_get(v, w)); s.mix.push(r); }
     s.rack = []; for (let i = 0; i < 4; i++) s.rack.push({ type: x.ds_rack_type(i), flags: x.ds_rack_flags(i), peak: x.ds_rack_peak(2 + i) });
+    s.loader = [x.ds_loader_busy(), x.ds_loader_result()];
+    const ns = x.ds_names_seq(); if (ns !== this.lastNames) { this.lastNames = ns; const pn = x.ds_prog_names(), mn = x.ds_ms_names(); s.progNames = []; for (let i = 0; i < 32; i++) s.progNames.push(this.str(pn + i * 9, 8)); s.msNames = []; for (let i = 0; i < Math.max(0, x.ds_ms_count()); i++) s.msNames.push(this.str(mn + i * 9, 8)); }
     const mo = x.ds_midi_out(); if (mo > 0) s.midiOut = Array.from(new Uint8Array(b, x.ds_scratch(), mo));
     return s;
   }
