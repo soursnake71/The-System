@@ -202,6 +202,8 @@ struct Dss1 {
   std::string lcdLine(int r) { char t[41]; M.lcd.text(t); return std::string(t + 20 * r, 20); }
   // load system letter 0..25 (A..Z) from the disk in the drive; ld.result: 1 loading, 2 done, -1 no such system / no disk, -2 load failed
   void loadSystem(int letter) { ld = Loader(); ld.state = 1; ld.target = letter; ld.result = 1; }
+  // play program n (0..31): back to PLAY first if the machine is in SYSTEM mode, then read the program back
+  void selectProgram(int n) { if (ld.state && ld.state < 10) return; ld = Loader(); ld.state = 10; ld.target = (n % 32 + 32) % 32; }
   void tap(int k) { ld.key = k; ld.keyLeft = 0.12; ld.wait = 0.45; M.panel[k >> 3] &= (uint8_t)~(1 << (k & 7)); }
   void loaderTick(double dt) {
     if (ld.key >= 0) { ld.keyLeft -= dt; if (ld.keyLeft <= 0) { M.panel[ld.key >> 3] |= (uint8_t)(1 << (ld.key & 7)); ld.key = -1; } return; }
@@ -228,7 +230,10 @@ struct Dss1 {
         if (a.find("rror") != std::string::npos || ld.t > 120) fail(-2);
         break;
       }
-      case 6: requestNames(); ld.state = 0; ld.result = 2; break;
+      case 6: requestNames(); requestProgram(); ld.state = 0; ld.result = 2; break;
+      case 10: if (systemLed()) tap(31); ld.state = 11; break;
+      case 11: programChange(ld.target); ld.wait = 0.4; ld.state = 12; break;
+      case 12: requestProgram(); ld.state = 0; break;
     }
   }
 

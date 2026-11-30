@@ -1,5 +1,6 @@
 #include "DSS1Plugin.h"
 #include "DSS1Editor.h"
+#include "BinaryData.h"
 
 DSS1Processor::DSS1Processor()
     : AudioProcessor(BusesProperties().withOutput("Output", juce::AudioChannelSet::stereo(), true)
@@ -37,6 +38,10 @@ void DSS1Processor::processBlock(juce::AudioBuffer<float>& buf, juce::MidiBuffer
     float* L = buf.getWritePointer(0); float* R = buf.getNumChannels() > 1 ? buf.getWritePointer(1) : L;
     int done = 0;
     while (done < n) { int c = juce::jmin(n - done, 1024); dss.process(L + done, R + done, nin ? inMono.data() + done : nullptr, c); done += c; }
+    if (autoPresets) {
+        sinceBoot += n / dss.fs;
+        if (sinceBoot > 7.0) { autoPresets = false; if (!dss.M.disk.present) { insertPresetsLocked(dss); dss.loadSystem(0); } }
+    }
     // what the machine sent, out to the host
     if (!dss.midiOut.empty()) {
         std::vector<uint8_t>& o = dss.midiOut;
@@ -52,6 +57,8 @@ void DSS1Processor::processBlock(juce::AudioBuffer<float>& buf, juce::MidiBuffer
         o.erase(o.begin(), o.begin() + (long)i);
     }
 }
+
+void DSS1Processor::insertPresetsLocked(dss::Dss1& d) { d.M.disk.insert((const uint8_t*)BinaryData::OMEGA_img, (size_t)BinaryData::OMEGA_imgSize); diskName = "Omega presets"; }
 
 // ---- ROMs ----
 static bool romSetFrom(std::map<juce::String, std::map<int, juce::MemoryBlock>>& sets, const juce::String& name, const juce::MemoryBlock& data) {
@@ -106,6 +113,7 @@ void DSS1Processor::useVersion(const juce::String& v) {
     currentVersion = v; dataDir().getChildFile("version.txt").replaceWithText(v);
     const uint8_t* b = it->second.data();
     with([&](dss::Dss1& d) { d.loadRoms(b, b + 0x8000, b + 0x10000, b + 0x12000); });
+    sinceBoot = 0;
 }
 
 // ---- state: the whole machine (RAM, sample memory, disk) and the fold-out ----
@@ -123,6 +131,7 @@ void DSS1Processor::setStateInformation(const void* data, int size) {
     for (float& x : sliders) x = s.readFloat();
     if (v.isNotEmpty() && versions.contains(v)) useVersion(v);
     int n = s.readInt(); if (n <= 0 || n > 64 * 1024 * 1024) return;
+    autoPresets = false;   // a saved machine has its own sounds
     std::vector<uint8_t> b((size_t)n); s.read(b.data(), n);
     with([&](dss::Dss1& d) { if (d.M.romsLoaded) d.load(b.data(), b.size()); for (int i = 1; i < 4; i++) d.M.analogIn[i + 1] = sliders[i]; });
 }

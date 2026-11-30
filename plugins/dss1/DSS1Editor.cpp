@@ -122,7 +122,7 @@ void FaceView::mouseUp(const juce::MouseEvent& e) {
 }
 
 // ================= the window =================
-static const char* RAIL[7] = {"FOLD", "MACHINE", "MIXER", "FX", "DISK", "SETUP", "ZOOM"};
+static const char* RAIL[8] = {"FOLD", "MACHINE", "SOUNDS", "MIXER", "FX", "DISK", "SETUP", "ZOOM"};
 static void style(juce::TextButton& b, bool on) {
     b.setColour(juce::TextButton::buttonColourId, on ? juce::Colour(0xff3a74b8) : juce::Colour(0xffd8dae0));
     b.setColour(juce::TextButton::textColourOffId, on ? juce::Colours::white : juce::Colour(0xff1b1d22));
@@ -130,24 +130,24 @@ static void style(juce::TextButton& b, bool on) {
 DSS1Editor::DSS1Editor(DSS1Processor& p) : AudioProcessorEditor(p), proc(p), face(p) {
     addAndMakeVisible(content);
     content.addAndMakeVisible(face);
-    for (auto* c : {&mixer, &fx, &disk, &setup}) content.addChildComponent(*c);
-    for (int k = 0; k < 7; k++) {
+    for (auto* c : {&sounds, &mixer, &fx, &disk, &setup}) content.addChildComponent(*c);
+    for (int k = 0; k < 8; k++) {
         rail[k].setButtonText(RAIL[k]); style(rail[k], k == 1); addAndMakeVisible(rail[k]);
-        rail[k].onClick = [this, k] { if (k == 0) setFold(true); else if (k == 6) loupe.toggle(); else showPage(k - 1); };
+        rail[k].onClick = [this, k] { if (k == 0) setFold(true); else if (k == 7) loupe.toggle(); else showPage(k - 1); };
     }
     addChildComponent(expand); expand.onClick = [this] { setFold(false); };
     content.addAndMakeVisible(loupe);
-    loupe.target = [this]() -> juce::Component* { for (auto* c : {(juce::Component*)&face, (juce::Component*)&mixer, (juce::Component*)&fx, (juce::Component*)&disk, (juce::Component*)&setup}) if (c->isVisible()) return c; return &face; };
-    loupe.onChange = [this](bool on) { style(rail[6], on); };
-    face.onDisk = [this] { showPage(3); };
-    buildMixer(); buildFx(); buildDisk(); buildSetup();
+    loupe.target = [this]() -> juce::Component* { for (auto* c : {(juce::Component*)&face, (juce::Component*)&sounds, (juce::Component*)&mixer, (juce::Component*)&fx, (juce::Component*)&disk, (juce::Component*)&setup}) if (c->isVisible()) return c; return &face; };
+    loupe.onChange = [this](bool on) { style(rail[7], on); };
+    face.onDisk = [this] { showPage(1); };
+    buildSounds(); buildMixer(); buildFx(); buildDisk(); buildSetup();
     setResizable(true, true);
     const double faceAspect = 2400.0 / 876.0;
     setResizeLimits(700, 260, 2600, 1000);
     if (auto* c = getConstrainer()) c->setFixedAspectRatio(faceAspect + 0.075);
     setSize(1290, 438);
     startTimerHz(15);
-    if (!proc.romsLoaded()) showPage(4);
+    if (!proc.romsLoaded()) showPage(5);
 }
 DSS1Editor::~DSS1Editor() { loupe.setActive(false); }
 void DSS1Editor::paint(juce::Graphics& g) { g.fillAll(juce::Colour(0xff1e2127)); }
@@ -156,21 +156,22 @@ void DSS1Editor::resized() {
     if (folded) { content.setBounds(b); expand.setBounds(b.getRight() - 80, b.getBottom() - 30, 74, 24); }
     else {
         auto r = b.removeFromLeft(juce::jmax(64, b.getWidth() * 7 / 100));
-        const int h = r.getHeight() / 7;
-        for (int k = 0; k < 7; k++) rail[k].setBounds(r.removeFromTop(h).reduced(3));
+        const int h = r.getHeight() / 8;
+        for (int k = 0; k < 8; k++) rail[k].setBounds(r.removeFromTop(h).reduced(3));
         content.setBounds(b);
     }
     auto cb = content.getLocalBounds();
     face.setBounds(cb.withSizeKeepingCentre(juce::jmin(cb.getWidth(), (int)(cb.getHeight() * 2400.0 / 876.0)), juce::jmin(cb.getHeight(), (int)(cb.getWidth() * 876.0 / 2400.0))));
-    for (auto* c : {&mixer, &fx, &disk, &setup}) c->setBounds(cb);
+    for (auto* c : {&sounds, &mixer, &fx, &disk, &setup}) c->setBounds(cb);
     loupe.setBounds(cb); loupe.toFront(false);
-    layoutMixer(); layoutFx(); layoutDisk(); layoutSetup();
+    layoutSounds(); layoutMixer(); layoutFx(); layoutDisk(); layoutSetup();
 }
 void DSS1Editor::showPage(int p) {
     page = p; loupe.setActive(false);
-    face.setVisible(p == 0); mixer.setVisible(p == 1); fx.setVisible(p == 2); disk.setVisible(p == 3); setup.setVisible(p == 4);
-    for (int k = 1; k < 6; k++) style(rail[k], k - 1 == p);
-    if (p == 2) refreshFx();
+    face.setVisible(p == 0); sounds.setVisible(p == 1); mixer.setVisible(p == 2); fx.setVisible(p == 3); disk.setVisible(p == 4); setup.setVisible(p == 5);
+    for (int k = 1; k < 7; k++) style(rail[k], k - 1 == p);
+    if (p == 3) refreshFx();
+    if (p == 1) refreshSounds(true);
 }
 void DSS1Editor::setFold(bool f) {
     folded = f; for (auto& r : rail) r.setVisible(!f); expand.setVisible(f);
@@ -178,6 +179,101 @@ void DSS1Editor::setFold(bool f) {
     if (auto* c = getConstrainer()) c->setFixedAspectRatio(2400.0 / 876.0 + (f ? 0 : 0.075));
     setSize(f ? (int)(getHeight() * 2400.0 / 876.0) : (int)(getHeight() * (2400.0 / 876.0 + 0.075)), getHeight());
     resized();
+}
+
+// ---- sounds: what is playing and where it comes from; the programs, the systems on the disk, the multisounds ----
+static const char* SYSDESC[4] = {"analog waves", "keys, bells, mallets", "strings, pads, choirs", "bass, leads, drums, fx"};
+static juce::String trimmed(const char* s, int n) { return juce::String(s, (size_t)n).trimEnd(); }
+void DSS1Editor::buildSounds() {
+    snPrev.setButtonText(juce::String::fromUTF8("\xe2\x97\x80")); snNext.setButtonText(juce::String::fromUTF8("\xe2\x96\xb6"));
+    auto step = [this](int d) { int cur = -1; char t[41] = {}; proc.with([&](dss::Dss1& m) { m.M.lcd.text(t); }); char c; int n;
+        if (std::sscanf(t, "SYS%c P%d", &c, &n) == 2) cur = n - 1; proc.with([&](dss::Dss1& m) { m.selectProgram(cur < 0 ? 0 : cur + d); }); };
+    snPrev.onClick = [step] { step(-1); }; snNext.onClick = [step] { step(1); };
+    for (auto* c : {&snPrev, &snNext}) sounds.addAndMakeVisible(*c);
+    snCur.setJustificationType(juce::Justification::centred); snCur.setColour(juce::Label::backgroundColourId, juce::Colour(0xff9fd7cf)); snCur.setColour(juce::Label::textColourId, juce::Colour(0xff18323a));
+    snCur.setFont(juce::Font(juce::FontOptions(juce::Font::getDefaultMonospacedFontName(), 20.f, juce::Font::bold)));
+    for (auto* l : {&snWhere, &snSysNote, &snMs}) { l->setColour(juce::Label::textColourId, juce::Colour(0xffd8dae0)); l->setJustificationType(juce::Justification::topLeft); l->setFont(juce::Font(juce::FontOptions(13.f))); }
+    for (auto* l : {&snProgHead, &snMsHead}) { l->setColour(juce::Label::textColourId, juce::Colour(0xff9aa3b2)); l->setFont(juce::Font(juce::FontOptions(12.f, juce::Font::bold))); }
+    snMsHead.setText("MULTISOUNDS IN MEMORY (the raw sounds the programs use; lit: the ones this program plays)", juce::dontSendNotification);
+    for (auto* l : {&snCur, &snWhere, &snSysNote, &snMs, &snMsHead, &snProgHead}) sounds.addAndMakeVisible(*l);
+    for (int i = 0; i < 32; i++) {
+        snProg[i].onClick = [this, i] { proc.with([&](dss::Dss1& m) { m.selectProgram(i); }); };
+        sounds.addAndMakeVisible(snProg[i]);
+    }
+    for (int i = 0; i < 8; i++) {
+        snSys[i].onClick = [this, i] {
+            if (snSysN == 0) { proc.insertPresets(); refreshSounds(true); return; }   // no disk: the button puts the presets in
+            int L = snSysLetter[i]; proc.with([&](dss::Dss1& m) { m.loadSystem(L); }); refreshSounds(true); };
+        sounds.addChildComponent(snSys[i]);
+    }
+}
+void DSS1Editor::layoutSounds() {
+    auto b = sounds.getLocalBounds().reduced(8);
+    const int H = b.getHeight();
+    auto top = b.removeFromTop(juce::jmax(30, H * 12 / 100));
+    snPrev.setBounds(top.removeFromLeft(top.getHeight() * 2).reduced(2)); snNext.setBounds(top.removeFromRight(top.getHeight() * 2).reduced(2)); snCur.setBounds(top.reduced(4, 2));
+    snWhere.setBounds(b.removeFromTop(juce::jmax(30, H * 11 / 100)));
+    snProgHead.setBounds(b.removeFromTop(16));
+    auto g = b.removeFromTop(juce::jmax(100, H * 40 / 100));
+    const int rw = g.getWidth() / 8, rh = g.getHeight() / 4;
+    for (int i = 0; i < 32; i++) snProg[i].setBounds(juce::Rectangle<int>(g.getX() + (i % 8) * rw, g.getY() + (i / 8) * rh, rw, rh).reduced(2));
+    b.removeFromTop(4);
+    auto sy = b.removeFromTop(juce::jmax(30, H * 12 / 100));
+    const int sw = juce::jmin(220, sy.getWidth() / 5);
+    for (int i = 0; i < 8; i++) snSys[i].setBounds(juce::Rectangle<int>(sy.getX() + i * sw, sy.getY(), sw, sy.getHeight()).reduced(2));
+    snSysNote.setBounds(sy.withTrimmedLeft(sw * juce::jmax(1, snSysN)).reduced(6, 0));
+    snMsHead.setBounds(b.removeFromTop(16)); snMs.setBounds(b);
+}
+void DSS1Editor::refreshSounds(bool force) {
+    char t[41] = {}; char names[32][9] = {}; char ms[64][9] = {}; int msN = 0, seq = 0, used0 = -1, used1 = -1, ldState = 0; bool diskIn = false, sysLed = false; std::vector<std::string> spg;
+    proc.with([&](dss::Dss1& d) {
+        d.M.lcd.text(t); std::memcpy(names, d.progNames, sizeof names); msN = juce::jmax(0, d.msCount); std::memcpy(ms, d.msNames, sizeof ms); seq = d.namesSeq;
+        if (d.progValid) { used0 = d.prog[60]; used1 = d.prog[61]; }
+        ldState = d.ld.state; diskIn = d.M.disk.present; sysLed = d.systemLed();
+        if (diskIn) { dss::DiskFs fs(d.M.disk.data); for (auto& f : fs.list()) if (f.ext == "SPG") spg.push_back(f.name); }
+    });
+    // what the LCD says is playing
+    char sys = 0; int prog = -1; juce::String name; bool host = false;
+    { char c; int n; if (std::sscanf(t, "SYS%c P%d", &c, &n) == 2) { sys = c; prog = n - 1; const char* k = std::strchr(t, ':'); if (k && k < t + 20) name = juce::String(k + 1, (size_t)(t + 20 - k - 1)).trim(); }
+      else if (std::strncmp(t, "PLAY SOUND:", 11) == 0) { host = true; name = juce::String(t + 11, 9).trim(); } }
+    if (sys && sys != snLastSys) { snLastSys = sys; proc.with([&](dss::Dss1& d) { d.requestNames(); }); }
+    if (snNamesSeq < 0) { snNamesSeq = 0; proc.with([&](dss::Dss1& d) { d.requestNames(); }); }
+    juce::String key = juce::String(t, 20) + juce::String(seq) + juce::String(used0) + juce::String(used1) + juce::String(ldState ? 1 : 0) + juce::String((int)diskIn) + juce::String((int)spg.size()) + proc.diskName;
+    if (!force && key == snKey) return; snKey = key;
+    const bool omega = proc.diskName == "Omega presets";
+    // where it comes from
+    juce::String w;
+    if (ldState && ldState < 10) w = "Loading a system from the disk into the machine's memory... (about 10 seconds)";
+    else if (host) w = name + juce::String::fromUTF8(" \xe2\x80\x94 made here (random or sent by SysEx), not stored in the machine. To keep it, write it to a program on the machine and save the system to disk.");
+    else if (sys) {
+        juce::String ds = omega && sys >= 'A' && sys <= 'D' ? juce::String(" (") + SYSDESC[sys - 'A'] + ")" : juce::String();
+        w = "From system " + juce::String::charToString(sys) + ds + ", in the machine's memory" + (diskIn ? ", loaded from the disk " + (proc.diskName.isNotEmpty() ? juce::String::fromUTF8("\xe2\x80\x9c") + proc.diskName + juce::String::fromUTF8("\xe2\x80\x9d") : juce::String("in the drive")) : juce::String());
+        auto m0 = used0 >= 0 && used0 < msN ? trimmed(ms[used0], 8) : juce::String(), m1 = used1 >= 0 && used1 < msN ? trimmed(ms[used1], 8) : juce::String();
+        if (m0.isNotEmpty()) w += juce::String::fromUTF8(" \xc2\xb7 plays multisound") + (m1.isNotEmpty() && m1 != m0 ? "s " + m0 + " + " + m1 : " " + m0);
+        w += ".";
+    } else w = sysLed ? "The machine is in SYSTEM mode: load a system below, or tap a program (that goes back to PLAY)." : "The machine is in an edit or utility mode: tap a program to go back to playing.";
+    snWhere.setText(w, juce::dontSendNotification);
+    snCur.setText(host ? name : sys ? juce::String::charToString(sys) + "  " + juce::String(prog + 1).paddedLeft('0', 2) + "  " + name : juce::String::fromUTF8("\xe2\x80\x94"), juce::dontSendNotification);
+    snProgHead.setText(sys ? "PROGRAMS IN MEMORY (SYSTEM " + juce::String::charToString(sys) + ")  -S soft, -B bright, -W wide: variations of the sound with that name" : juce::String("PROGRAMS IN MEMORY"), juce::dontSendNotification);
+    for (int i = 0; i < 32; i++) {
+        auto n = trimmed(names[i], 8);
+        snProg[i].setButtonText(juce::String(i + 1).paddedLeft('0', 2) + " " + (n.isEmpty() ? juce::String::fromUTF8("\xc2\xb7") : n));
+        style(snProg[i], !host && sys && prog == i);
+    }
+    // the systems on the disk (SYS1.SPG is A, SYS2 B ...)
+    snSysN = 0;
+    for (auto& f : spg) { int k = 0; if (std::sscanf(f.c_str(), "SYS%d", &k) == 1 && k >= 1 && k <= 26 && snSysN < 8) snSysLetter[snSysN++] = k - 1; }
+    std::sort(snSysLetter, snSysLetter + snSysN);
+    for (int i = 0; i < 8; i++) {
+        bool show = i < snSysN || (i == 0 && !diskIn); snSys[i].setVisible(show); if (!show) continue;
+        if (!diskIn) { snSys[i].setButtonText("Put in the Omega presets disk"); style(snSys[i], true); snSys[i].setEnabled(true); continue; }
+        int L = snSysLetter[i]; juce::String txt = "System " + juce::String::charToString((juce::juce_wchar)('A' + L)); if (omega && L < 4) txt += ": " + juce::String(SYSDESC[L]);
+        snSys[i].setButtonText(txt); style(snSys[i], sys == 'A' + L); snSys[i].setEnabled(!(ldState && ldState < 10));
+    }
+    snSysNote.setText(!diskIn ? "or your own disk image on DISK" : snSysN ? "Loading a system replaces all 32 programs and the multisounds in memory (as SYSTEM 1 does on the machine)." : "No systems on this disk: load its programs or multisounds on the machine (SYSTEM 4 / 5 / 7).", juce::dontSendNotification);
+    juce::String m; for (int i = 0; i < msN; i++) m += (i == used0 || i == used1 ? "[" : "") + juce::String(i + 1) + " " + trimmed(ms[i], 8) + (i == used0 || i == used1 ? "]" : "") + "    ";
+    snMs.setText(msN ? m : juce::String("not known yet (load a system)"), juce::dontSendNotification);
+    layoutSounds();
 }
 
 // ---- mixer: a strip per voice and the master ----
@@ -287,8 +383,8 @@ void DSS1Editor::buildDisk() {
         chooser = std::make_unique<juce::FileChooser>("Save", juce::File::getSpecialLocation(juce::File::userDocumentsDirectory).getChildFile(name));
         chooser->launchAsync(juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles, [then](const juce::FileChooser& fc) { if (fc.getResult() != juce::File()) then(fc.getResult()); });
     };
-    dIns.onClick = [this, openFile] { openFile("*.img;*.dd;*.dsk;*.hfe;*.ima", [this](const juce::File& f) { juce::MemoryBlock mb; f.loadFileAsData(mb); std::vector<uint8_t> img; bool ok = dss::loadDiskFile((const uint8_t*)mb.getData(), mb.getSize(), img); if (ok) proc.with([&](dss::Dss1& d) { d.M.disk.insert(img.data(), img.size()); }); dInfo.setText(ok ? "Disk in: " + f.getFileName() : "Not a DSS-1 disk image", juce::dontSendNotification); }); };
-    dPre.onClick = [this] { proc.with([&](dss::Dss1& d) { d.M.disk.insert((const uint8_t*)BinaryData::OMEGA_img, (size_t)BinaryData::OMEGA_imgSize); }); dInfo.setText("Omega presets disk in: SYSTEM, 1, ENTER, YES on the machine", juce::dontSendNotification); };
+    dIns.onClick = [this, openFile] { openFile("*.img;*.dd;*.dsk;*.hfe;*.ima", [this](const juce::File& f) { juce::MemoryBlock mb; f.loadFileAsData(mb); std::vector<uint8_t> img; bool ok = dss::loadDiskFile((const uint8_t*)mb.getData(), mb.getSize(), img); if (ok) { proc.with([&](dss::Dss1& d) { d.M.disk.insert(img.data(), img.size()); }); proc.diskName = f.getFileNameWithoutExtension(); } dInfo.setText(ok ? "Disk in: " + f.getFileName() : "Not a DSS-1 disk image", juce::dontSendNotification); }); };
+    dPre.onClick = [this] { proc.insertPresets(); dInfo.setText("Omega presets disk in: pick a system on SOUNDS (or SYSTEM, 1, ENTER, YES on the machine)", juce::dontSendNotification); };
     dBlank.onClick = [this] { proc.with([&](dss::Dss1& d) { d.M.disk.insertBlank(); }); dInfo.setText("Blank disk in: format it with DISK UTILITY 0", juce::dontSendNotification); };
     dEject.onClick = [this] { proc.with([&](dss::Dss1& d) { d.M.disk.eject(); }); dInfo.setText("No disk", juce::dontSendNotification); };
     dProt.setClickingTogglesState(true); dProt.onClick = [this] { bool on = dProt.getToggleState(); proc.with([&](dss::Dss1& d) { d.M.disk.writeProtect = on; }); };
@@ -299,7 +395,7 @@ void DSS1Editor::buildDisk() {
     mIn.onClick = [this, openFile] { openFile("*.mid;*.midi", [this](const juce::File& f) { juce::MemoryBlock mb; f.loadFileAsData(mb); int n = 0; proc.with([&](dss::Dss1& d) { n = d.importMidi((const uint8_t*)mb.getData(), mb.getSize()); }); sInfo.setText(n ? "MIDI file in: " + juce::String(n) + " patterns" : "No notes in that file", juce::dontSendNotification); }); };
     mOut.onClick = [this, saveFile] { saveFile("dss1-pattern.mid", [this](const juce::File& f) { std::vector<uint8_t> v; proc.with([&](dss::Dss1& d) { v = d.exportMidi(true); }); f.replaceWithData(v.data(), v.size()); }); };
     sPlay.onClick = [this] { proc.with([&](dss::Dss1& d) { if (d.seq.playing) d.seqStop(); else d.seqStart(); }); };
-    rndSound.onClick = [this] { proc.with([&](dss::Dss1& d) { d.randomSound((uint32_t)juce::Random::getSystemRandom().nextInt() | 1, 16); }); sInfo.setText("New random sound sent to the DSS-1's edit buffer", juce::dontSendNotification); };
+    rndSound.onClick = [this] { proc.with([&](dss::Dss1& d) { d.randomSound((uint32_t)juce::Random::getSystemRandom().nextInt() | 1, 16); }); sInfo.setText("New random sound: the machine is playing it (PLAY SOUND:RANDOM..)", juce::dontSendNotification); };
 }
 void DSS1Editor::layoutDisk() {
     auto b = disk.getLocalBounds().reduced(8);
@@ -338,5 +434,6 @@ void DSS1Editor::timerCallback() {
         bool show = i < proc.versions.size(); uVer[i].setVisible(show);
         if (show) { auto v = proc.versions[i]; uVer[i].setButtonText("OS " + v.substring(0, 1) + "." + v.substring(1)); style(uVer[i], v == proc.currentVersion); uVer[i].onClick = [this, v] { proc.useVersion(v); }; }
     }
+    if (page == 1) refreshSounds(false);
     int ch = 0; proc.with([&](dss::Dss1& d) { ch = d.midiCh; }); uCh.setText("MIDI channel " + juce::String(ch + 1), juce::dontSendNotification);
 }

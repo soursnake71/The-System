@@ -1,5 +1,5 @@
 // Omega DSS-1 plugin window (PLUGIN-LAYOUT.md): the owner's photo of the machine with its controls working, a rail of
-// page keys (FOLD, MACHINE, MIXER, FX, DISK, SETUP, ZOOM), the fold-out pages and the ZOOM lens.
+// page keys (FOLD, MACHINE, SOUNDS, MIXER, FX, DISK, SETUP, ZOOM), the fold-out pages and the ZOOM lens.
 #pragma once
 #include "DSS1Plugin.h"
 #include "../common/Loupe.h"
@@ -34,12 +34,16 @@ public:
 private:
     DSS1Processor& proc;
     FaceView face;
-    juce::Component content, mixer, fx, disk, setup;
-    juce::TextButton rail[7];
+    juce::Component content, sounds, mixer, fx, disk, setup;
+    juce::TextButton rail[8];
     omega::Loupe loupe;
     juce::TextButton expand{"EXPAND"};
     int page = 0; bool folded = false;
     std::unique_ptr<juce::FileChooser> chooser;
+    // sounds: what is playing and where it comes from, the 32 programs, the systems on the disk, the multisounds
+    juce::TextButton snPrev, snNext, snProg[32], snSys[8];
+    juce::Label snCur, snWhere, snSysNote, snMsHead, snMs, snProgHead;
+    int snSysLetter[8] = {}, snSysN = 0, snNamesSeq = -1; char snLastSys = 0; juce::String snKey;
     // mixer
     juce::Slider vol[9], pan[8], rev[8], dly[8], ddlRet, rackRet;
     juce::TextButton mute[8], solo[8], mixIn{"MIXER IN"};
@@ -56,8 +60,9 @@ private:
     juce::Label uInfo, uCh;
     void showPage(int p);
     void setFold(bool f);
-    void buildMixer(); void buildFx(); void buildDisk(); void buildSetup();
-    void layoutMixer(); void layoutFx(); void layoutDisk(); void layoutSetup();
+    void buildSounds(); void buildMixer(); void buildFx(); void buildDisk(); void buildSetup();
+    void layoutSounds(); void layoutMixer(); void layoutFx(); void layoutDisk(); void layoutSetup();
+    void refreshSounds(bool force);
     void refreshFx();
     void timerCallback() override;
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(DSS1Editor)

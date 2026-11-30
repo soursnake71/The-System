@@ -41,6 +41,9 @@ public:
     // what the editor shows
     struct View { char lcd[41] = {}; int cursor = -1; uint8_t leds = 0, cg[64] = {}; float meters[8] = {}, out[2] = {}; bool disk = false, busy = false, dirty = false; };
     View view() { View v; with([&](dss::Dss1& d) { d.M.lcd.text(v.lcd); v.cursor = d.M.lcd.cursorPos(); v.leds = d.M.ramA[0x1902]; std::memcpy(v.cg, d.M.lcd.cgram, 64); for (int i = 0; i < 8; i++) v.meters[i] = d.meter[i]; v.out[0] = d.outPeak[0]; v.out[1] = d.outPeak[1]; v.disk = d.M.disk.present; v.busy = d.M.fdc.phase != dss::Fdc765::CMD; v.dirty = d.M.disk.dirty; }); return v; }
+    // where the sounds come from (shown on SOUNDS): the disk put in last
+    juce::String diskName;
+    void insertPresets() { with([&](dss::Dss1& d) { insertPresetsLocked(d); }); }
     float volume = 0.8f;
     float sliders[4] = {0.8f, 0.5f, 0.5f, 0.5f};
 
@@ -50,6 +53,9 @@ private:
     std::map<juce::String, std::vector<uint8_t>> romSets;   // version -> 0x16000 bytes (IC19, IC18, IC12, IC15)
     std::vector<float> inMono;
     bool prepared = false;
+    // a fresh plugin (no saved state) puts the presets disk in and loads its system A once the firmware has booted
+    bool autoPresets = true; double sinceBoot = 0;
+    void insertPresetsLocked(dss::Dss1& d);
     void loadSavedRoms();
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(DSS1Processor)
 };
