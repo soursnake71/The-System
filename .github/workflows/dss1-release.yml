@@ -4,7 +4,7 @@ name: Omega DSS-1 release
 on:
   push:
     branches: [main, 'claude/**', 'ccr-**']
-    paths: ['dss1/**', 'xr10/rack/**', 'plugins/dsp/**', 'plugins/dss1/**', 'plugins/common/**', 'plugins/CMakeLists.txt', 'android/**', '.github/workflows/dss1-release.yml']
+    paths: ['dss1/**', 'xr10/rack/**', 'plugins/dsp/**', 'plugins/dss1/**', 'plugins/common/**', 'plugins/installer/dss1.iss', 'plugins/CMakeLists.txt', 'android/**', '.github/workflows/dss1-release.yml']
   workflow_dispatch:
 permissions:
   contents: write
@@ -47,8 +47,19 @@ jobs:
           fi
           ls -la out
           cd out && 7z a -tzip "../Omega-DSS1-${{ matrix.name }}.zip" . >/dev/null
+      - name: Windows installer
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" "/DBuildDir=$PWD\out" "/DPresets=$PWD\dss1\presets" "/DAppVer=$env:VERSION" /O"$PWD" plugins\installer\dss1.iss
+          Get-ChildItem Omega-DSS1-Setup-Windows.exe
       - uses: actions/upload-artifact@v4
-        with: {name: 'dss1-${{ matrix.name }}', path: 'Omega-DSS1-${{ matrix.name }}.zip', if-no-files-found: error}
+        with:
+          name: 'dss1-${{ matrix.name }}'
+          if-no-files-found: error
+          path: |
+            Omega-DSS1-${{ matrix.name }}.zip
+            Omega-DSS1-Setup-Windows.exe
   apk:
     runs-on: ubuntu-latest
     steps:
@@ -84,7 +95,7 @@ jobs:
           notes="Omega DSS-1 $VERSION (from ${GITHUB_REF_NAME}, ${GITHUB_SHA::7}). The Korg DSS-1 run from its own firmware: load your ROM zip (IC12 IC15 IC18 IC19) once in SETUP.
 
           - Android: open omega-dss1.apk on the phone and allow installing from your browser or files app. Works offline; USB / Bluetooth MIDI.
-          - Windows: unzip Omega-DSS1-Windows.zip, copy Omega DSS-1.vst3 into C:\\Program Files\\Common Files\\VST3. Omega DSS-1.exe runs on its own.
+          - Windows: run Omega-DSS1-Setup-Windows.exe (installs the VST3 into C:\\Program Files\\Common Files\\VST3, the app, and the presets disk into Documents\\Omega DSS-1). Or unzip Omega-DSS1-Windows.zip and copy Omega DSS-1.vst3 into C:\\Program Files\\Common Files\\VST3. Omega DSS-1.exe runs on its own.
           - Mac: unzip Omega-DSS1-Mac.zip, copy Omega DSS-1.vst3 into /Library/Audio/Plug-Ins/VST3 and Omega DSS-1.component into /Library/Audio/Plug-Ins/Components. If the DAW refuses it: xattr -cr /Library/Audio/Plug-Ins/VST3/Omega*
           - Linux: unzip Omega-DSS1-Linux.zip into ~/.vst3."
           gh release view omega-dss1 >/dev/null 2>&1 || gh release create omega-dss1 --title "Omega DSS-1 (latest)" --notes "$notes" --target "$GITHUB_SHA"
