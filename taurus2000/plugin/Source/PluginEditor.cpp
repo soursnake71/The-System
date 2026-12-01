@@ -185,7 +185,7 @@ void TaurusEditor::mouseDown(const juce::MouseEvent& e) {
       proc.param(knobs[(size_t)h.index].param)->beginChangeGesture();
       drag = h; dragY0 = p.y; dragV0 = value(knobs[(size_t)h.index].param);
       break;
-    default: break;
+    case Hit::None: break;
   }
   repaint();
 }

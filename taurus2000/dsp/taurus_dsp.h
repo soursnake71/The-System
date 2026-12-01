@@ -94,7 +94,7 @@ struct Envelope {
       case Attack: v += (1.3f - v) * coef(atk * 0.5f); if (v >= 1.f) { v = 1.f; stage = Decay; } break;
       case Decay: v += (sus - v) * coef(dec * 0.35f); break;
       case Release: v += (0.f - v) * coef(rel * 0.35f); if (v < 1e-5f) { v = 0; stage = Idle; } break;
-      default: break;
+      case Idle: break;
     }
     return v;
   }
