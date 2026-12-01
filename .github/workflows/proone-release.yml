@@ -87,7 +87,7 @@ jobs:
 
           - Android: open pro-one.apk on the phone and allow installing from your browser or files app. Works offline; USB and Bluetooth MIDI keyboards work in the app.
           - Windows: unzip Pro-One-Windows.zip and copy Pro One.vst3 into C:\\Program Files\\Common Files\\VST3. The standalone app is in the zip too.
-          - Mac: unzip Pro-One-Mac.zip; Pro One.vst3 goes in /Library/Audio/Plug-Ins/VST3 and Pro One.component in /Library/Audio/Plug-Ins/Components. If your DAW refuses them, run: xattr -cr /Library/Audio/Plug-Ins/VST3/"Pro One.vst3" /Library/Audio/Plug-Ins/Components/"Pro One.component"
+          - Mac: unzip Pro-One-Mac.zip; Pro One.vst3 goes in /Library/Audio/Plug-Ins/VST3 and Pro One.component in /Library/Audio/Plug-Ins/Components. If your DAW refuses them, run: xattr -cr /Library/Audio/Plug-Ins/VST3/Pro\ One.vst3 /Library/Audio/Plug-Ins/Components/Pro\ One.component
           - Linux: unzip Pro-One-Linux.zip and copy Pro One.vst3 into ~/.vst3."
           gh release view pro-one >/dev/null 2>&1 || gh release create pro-one --title "Pro One (latest)" --notes "$notes" --target "$GITHUB_SHA"
           gh release edit pro-one --notes "$notes"
