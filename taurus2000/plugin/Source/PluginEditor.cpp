@@ -31,6 +31,14 @@ TaurusEditor::TaurusEditor(TaurusProcessor& p) : AudioProcessorEditor(p), proc(p
   units[1] = { "TC DELAY", "DYNAMIC DIGITAL DELAY", 758, pDlyPingPong, "PING-PONG", { pDlyTime, pDlyFdbk, pDlyMod, pDlyDuck, pDlyMix }, { "TIME", "FEEDBACK", "MOD", "DUCK", "MIX" },
                 juce::Colour(0xff191919), juce::Colour(0xff0b0b0b), juce::Colour(0xff170404), juce::Colour(255, 64, 48) };
 
+  // the MIDI page's CC map
+  std::vector<std::pair<int, juce::String>> cc;
+  for (int i = 0; i < kNumParams; i++) cc.push_back({ kParamCC[i], juce::String(kParams[i].name).toUpperCase() });
+  for (auto [n, t] : { std::pair<int, const char*>{ 1, "MOD WHEEL: FILTER" }, { 64, "SUSTAIN PEDAL" }, { 120, "ALL SOUND OFF" }, { 121, "RESET CONTROLLERS" }, { 123, "ALL NOTES OFF" } }) cc.push_back({ n, t });
+  std::sort(cc.begin(), cc.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+  for (auto& [n, t] : cc) ccList.push_back({ juce::String(n), t });
+  ccList.push_back({ "PB", "PITCH BEND" }); ccList.push_back({ "AT", "AFTERTOUCH: FILTER" }); ccList.push_back({ "PC", "PROGRAM CHANGE: PRESET" });
+
   const double aspect = W / (H + barH);
   constrainer.setFixedAspectRatio(aspect);
   constrainer.setSizeLimits(750, (int)(750 / aspect), 2250, (int)(2250 / aspect));
@@ -44,6 +52,7 @@ void TaurusEditor::resized() {}
 
 void TaurusEditor::timerCallback() {
   midiGlow = juce::jmax(midiGlow * 0.85f, proc.midiActivity.exchange(0.f));
+  midiOutGlow = juce::jmax(midiOutGlow * 0.85f, proc.midiOutActivity.exchange(0.f));
   repaint();
 }
 
@@ -51,7 +60,9 @@ void TaurusEditor::timerCallback() {
 void TaurusEditor::paint(juce::Graphics& g) {
   const float s = getWidth() / W;
   g.addTransform(juce::AffineTransform::scale(s));
-  if (rackPage) { drawRack(g); drawBar(g); return; }
+  if (page == Page::Rack) { drawRack(g); drawBar(g); return; }
+  if (page == Page::Seq) { drawSeq(g); drawBar(g); return; }
+  if (page == Page::Midi) { drawMidi(g); drawBar(g); return; }
   g.drawImage(face, juce::Rectangle<float>(0, 0, W, H));
   for (auto& k : knobs) drawKnob(g, k, value(k.param));
   const int mode = (int)std::round(value(pMode) * 3.f);
@@ -129,13 +140,14 @@ void TaurusEditor::drawBar(juce::Graphics& g) {
   g.setColour(juce::Colour(0xff333333)); g.drawHorizontalLine((int)H, 0, W);
   const juce::Font f(juce::FontOptions(michroma).withHeight(22.f));
   struct B { float x, w; const char* t; bool lit; };
-  for (const B& b : { B { 14.f, 60.f, "<", false }, B { W - 74.f, 60.f, ">", false }, B { W - 330.f, 120.f, "RANDOM", false }, B { W - 200.f, 116.f, rackPage ? "PANEL" : "FX", rackPage } }) {
+  for (const B& b : { B { 14.f, 60.f, "<", false }, B { W - 74.f, 60.f, ">", false }, B { W - 530.f, 110.f, "RANDOM", false },
+                       B { W - 410.f, 84.f, "FX", page == Page::Rack }, B { W - 316.f, 92.f, "SEQ", page == Page::Seq }, B { W - 214.f, 100.f, "MIDI", page == Page::Midi } }) {
     g.setColour(b.lit ? juce::Colour(0xffffb347) : juce::Colour(0xff262628)); g.fillRoundedRectangle(b.x, H + 10, b.w, barH - 20, 5);
     g.setColour(b.lit ? juce::Colour(0xffffb347) : juce::Colour(0xff444444)); g.drawRoundedRectangle(b.x, H + 10, b.w, barH - 20, 5, 1.f);
     g.setColour(b.lit ? juce::Colour(0xff111111) : juce::Colour(0xffdddddd)); g.setFont(b.w > 60 ? f.withHeight(16.f) : f);
     g.drawText(b.t, juce::Rectangle<float>(b.x, H + 10, b.w, barH - 20), juce::Justification::centred);
   }
-  const juce::Rectangle<float> lcd(88, H + 9, W - 430, barH - 18);
+  const juce::Rectangle<float> lcd(88, H + 9, W - 628, barH - 18);
   g.setColour(juce::Colour(0xff1a0d05)); g.fillRoundedRectangle(lcd, 4);
   g.setColour(juce::Colours::black); g.drawRoundedRectangle(lcd, 4, 1.5f);
   const int prog = proc.getCurrentProgram();
@@ -258,11 +270,35 @@ TaurusEditor::Hit TaurusEditor::hitTest(juce::Point<float> p) const {
   if (p.y > H) {
     if (p.x < 80) return { Hit::Prev };
     if (p.x > W - 80) return { Hit::Next };
-    if (p.x > W - 336 && p.x < W - 205) return { Hit::Random };
-    if (p.x > W - 205) return { Hit::Fx };
+    if (p.x > W - 535 && p.x < W - 415) return { Hit::Random };
+    if (p.x >= W - 415 && p.x < W - 321) return { Hit::PageFx };
+    if (p.x >= W - 321 && p.x < W - 219) return { Hit::PageSeq };
+    if (p.x >= W - 219) return { Hit::PageMidi };
     return { Hit::Lcd };
   }
-  if (rackPage) {
+  if (page == Page::Seq) {
+    for (int b = 0; b < kNumSeqB; b++) if (seqRect(b).contains(p)) return { Hit::SeqBtn, b };
+    for (int i = 0; i < 3; i++) if (p.getDistanceFrom({ 600.f + 110.f * i, 58.f }) < 32 * 1.4f) return { Hit::SeqKnob, i };
+    if (p.y >= 152 && p.y <= 180) { const int t = (int)std::floor((p.x - 20) / 120); if (t >= 0 && t < 4 && p.x - 20 - t * 120 <= 110) return { Hit::SeqTab, t }; }
+    const int i = (int)std::floor((p.x - 20) / 91.25f);
+    if (i >= 0 && i < 16 && p.x - (20 + i * 91.25f) <= 85) {
+      const int st = seqView() * 16 + i;
+      if (st >= proc.patterns[proc.curPattern].length) return {};
+      if (p.y >= 190 && p.y <= 395) return { Hit::SeqCell, st };
+      if (p.y >= 401 && p.y <= 458) return { p.x - (20 + i * 91.25f) < 42.5f ? Hit::SeqAcc : Hit::SeqTie, st };
+    }
+    return {};
+  }
+  if (page == Page::Midi) {
+    if (juce::Rectangle<float>(36, 428, 150, 38).contains(p)) return { Hit::Panic };
+    for (int r = 0; r < 10; r++) {
+      const float y = 20.f + r * 40.f;
+      if (juce::Rectangle<float>(380, y, 50, 34).contains(p)) return { Hit::MidiPrev, r };
+      if (juce::Rectangle<float>(436, y, 226, 34).contains(p)) return { Hit::MidiNext, r };
+    }
+    return {};
+  }
+  if (page == Page::Rack) {
     for (int u = 0; u < 2; u++) {
       for (int i = 0; i < 5; i++) if (p.getDistanceFrom(rackKnobPos(u, i)) < rackKnobR * 1.3f) return { Hit::RackKnob, i, u };
       if (rackRect(u, 4).expanded(12).contains(p)) return { Hit::RackOn, -1, u };
@@ -289,7 +325,21 @@ void TaurusEditor::mouseDown(const juce::MouseEvent& e) {
     case Hit::Next: proc.setCurrentProgram((proc.getCurrentProgram() + 1) % kNumPresets); break;
     case Hit::Lcd: showPresetMenu(); break;
     case Hit::Random: proc.randomize(); break;
-    case Hit::Fx: rackPage = !rackPage; break;
+    case Hit::PageFx: page = page == Page::Rack ? Page::Panel : Page::Rack; break;
+    case Hit::PageSeq: page = page == Page::Seq ? Page::Panel : Page::Seq; break;
+    case Hit::PageMidi: page = page == Page::Midi ? Page::Panel : Page::Midi; break;
+    case Hit::SeqBtn: seqButton(h.index); break;
+    case Hit::SeqTab: if (h.index * 16 < proc.patterns[proc.curPattern].length) seqViewPage = h.index; break;
+    case Hit::SeqAcc: case Hit::SeqTie: { const int flag = h.kind == Hit::SeqAcc ? sAccent : sTie; proc.editPattern([&](Pattern& pt, juce::String&) { pt.steps[h.index].flags ^= (unsigned char)flag; }); break; }
+    case Hit::SeqKnob: {
+      const auto& pt = proc.patterns[proc.curPattern];
+      drag = h; dragY0 = p.y; dragV0 = h.index == 0 ? (proc.tempo - 40.f) / 200.f : h.index == 1 ? pt.swing : pt.gate;
+      break;
+    }
+    case Hit::SeqCell: drag = h; dragY0 = p.y; dragNote0 = proc.patterns[proc.curPattern].steps[h.index].note; dragMoved = false; break;
+    case Hit::MidiPrev: midiRowStep(h.index, -1); break;
+    case Hit::MidiNext: midiRowStep(h.index, 1); break;
+    case Hit::Panic: proc.panic(); break;
     case Hit::RackOn: case Hit::RackExtra: {
       auto* prm = proc.param(h.kind == Hit::RackOn ? TaurusProcessor::fxFirst(h.unit) : units[h.unit].extra);
       prm->beginChangeGesture(); prm->setValueNotifyingHost(prm->getValue() > 0.5f ? 0.f : 1.f); prm->endChangeGesture();
@@ -337,6 +387,17 @@ void TaurusEditor::mouseDrag(const juce::MouseEvent& e) {
   if (drag.kind == Hit::Slider) { auto& s = sliders[(size_t)drag.index]; set(s.param, (s.bottom - p.y) / (s.bottom - s.top)); }
   else if (drag.kind == Hit::Knob) set(knobs[(size_t)drag.index].param, dragV0 + (dragY0 - p.y) / (e.mods.isShiftDown() ? 900.f : 180.f));
   else if (drag.kind == Hit::RackKnob) setRack(drag.unit, drag.index, dragV0 + (dragY0 - p.y) / (e.mods.isShiftDown() ? 900.f : 180.f));
+  else if (drag.kind == Hit::SeqKnob) seqKnob(drag.index, dragV0 + (dragY0 - p.y) / (e.mods.isShiftDown() ? 900.f : 180.f));
+  else if (drag.kind == Hit::SeqCell) {   // drag up / down: the step's note
+    const int semis = (int)std::round((dragY0 - p.y) / 12.f);
+    if (semis != 0 || dragMoved) {
+      dragMoved = true;
+      const int n = juce::jlimit(12, 96, dragNote0 + semis);
+      proc.editPattern([&](Pattern& pt, juce::String&) { pt.steps[drag.index].note = (unsigned char)n; pt.steps[drag.index].flags |= sGate; });
+      static const char* names[] = { "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" };
+      flash("STEP " + juce::String(drag.index + 1) + ": " + names[n % 12] + juce::String(n / 12 - 1));
+    }
+  }
   repaint();
 }
 
@@ -344,6 +405,12 @@ void TaurusEditor::mouseUp(const juce::MouseEvent&) {
   if (drag.kind == Hit::Slider) proc.param(sliders[(size_t)drag.index].param)->endChangeGesture();
   if (drag.kind == Hit::Knob) proc.param(knobs[(size_t)drag.index].param)->endChangeGesture();
   if (drag.kind == Hit::RackKnob) proc.param(units[drag.unit].knobs[drag.index])->endChangeGesture();
+  if (drag.kind == Hit::SeqCell && !dragMoved) {   // a tap: the step on / off, and the record cursor there
+    const int st = drag.index;
+    proc.editPattern([&](Pattern& pt, juce::String&) { auto& f = pt.steps[st].flags; f = (f & sGate) ? 0 : (unsigned char)(f | sGate); });
+    proc.setCursor(st);
+    repaint();
+  }
   drag = {};
 }
 
@@ -390,4 +457,281 @@ void TaurusEditor::showPresetMenu() {
   menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(this).withMousePosition(), [this](int r) {
     if (r > 0) { proc.setCurrentProgram(r - 1); repaint(); }
   });
+}
+
+// ---------- the SEQ page (same layout as the Android app's) ----------
+namespace {
+const char* kNoteNames[] = { "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" };
+juce::String noteName(int n) { return juce::String(kNoteNames[n % 12]) + juce::String(n / 12 - 1); }
+const char* kResNames[] = { "1/16", "1/8", "1/16T", "1/8T" };
+const char* kSyncNames[] = { "INT CLOCK", "MIDI CLOCK", "HOST SYNC" };
+const juce::Colour kAmber(255, 179, 71);
+}
+
+juce::Rectangle<float> TaurusEditor::seqRect(int b) {
+  static const float r[kNumSeqB][4] = {
+    { 20, 14, 500, 70 }, { 20, 92, 70, 50 }, { 100, 92, 70, 50 }, { 190, 92, 110, 50 }, { 310, 92, 110, 50 }, { 430, 92, 90, 50 },
+    { 900, 40, 46, 46 }, { 1004, 40, 46, 46 }, { 900, 96, 150, 46 }, { 1070, 40, 130, 46 }, { 1070, 96, 130, 46 },
+    { 1220, 40, 120, 46 }, { 1220, 96, 120, 46 }, { 1360, 40, 120, 46 }, { 1360, 96, 120, 46 } };
+  return { r[b][0], r[b][1], r[b][2], r[b][3] };
+}
+
+int TaurusEditor::seqView() const {
+  const int pages = (proc.patterns[proc.curPattern].length + 15) / 16;
+  const int step = proc.seqStep.load();
+  const int v = proc.seqPlaying.load() && step >= 0 ? step / 16 : seqViewPage;
+  return juce::jlimit(0, juce::jmax(0, pages - 1), v);
+}
+
+void TaurusEditor::pbtn(juce::Graphics& g, juce::Rectangle<float> r, const juce::String& t, bool lit, juce::Colour c, float size, bool dim) {
+  g.setColour(lit ? c.withAlpha(0.3f) : dim ? juce::Colour(0xff161618) : juce::Colour(0xff232326)); g.fillRoundedRectangle(r, 5);
+  g.setColour(lit ? c.withAlpha(0.95f) : juce::Colour(0xff47474b)); g.drawRoundedRectangle(r, 5, 1.2f);
+  g.setColour(lit ? c : dim ? juce::Colour(0xff4a4a4e) : juce::Colour(0xffdcdcdc)); g.setFont(font(size * 1.25f));
+  g.drawText(t, r, juce::Justification::centred);
+}
+
+void TaurusEditor::drawSeq(juce::Graphics& g) {
+  g.setColour(juce::Colour(0xff0c0c0d)); g.fillRect(0.f, 0.f, W, H);
+  const auto& pt = proc.patterns[proc.curPattern];
+  const bool playing = proc.seqPlaying.load() != 0;
+  const int step = proc.seqStep.load(), cursor = proc.seqCursor.load(), view = seqView(), tr = proc.seqTranspose.load();
+  // display
+  const auto d = seqRect(bDisplay);
+  g.setColour(juce::Colour(0xff1a0d05)); g.fillRoundedRectangle(d, 4);
+  g.setColour(juce::Colours::black); g.drawRoundedRectangle(d, 4, 2.f);
+  g.setColour(kAmber); g.setFont(font(27.f));
+  g.drawText("P" + juce::String(proc.curPattern + 1).paddedLeft('0', 2) + " " + proc.patternNames[proc.curPattern].toUpperCase(), d.withTrimmedLeft(14).withHeight(44).withY(d.getY() + 6), juce::Justification::centredLeft, true);
+  juce::String info;
+  if (juce::Time::getMillisecondCounterHiRes() < msgUntil) info = msg;
+  else {
+    const juce::String bpm = proc.sync == syncExternal ? juce::String("MIDI CLOCK") : juce::String((int)std::round(proc.sync == syncHost ? proc.hostBpm.load() : proc.tempo)) + " BPM";
+    info = bpm + " · " + juce::String(pt.length) + " STEPS · " + kResNames[pt.res & 3] + " · SWING " + juce::String((int)std::round(swingPercent(pt.swing))) + "%";
+    if (tr) info << " · KEY " << (tr > 0 ? "+" : "") << tr;
+  }
+  g.setColour(juce::Colour(0xffd08a3a)); g.setFont(font(15.f));
+  g.drawText(info, d.withTrimmedLeft(14).withTrimmedRight(10).withY(d.getY() + 44).withHeight(22), juce::Justification::centredLeft, true);
+  pbtn(g, seqRect(bPrev), "<", false, kAmber, 14); pbtn(g, seqRect(bNext), ">", false, kAmber, 14);
+  pbtn(g, seqRect(bPlay), playing ? "STOP" : "PLAY", playing, juce::Colour(90, 255, 140), 14);
+  pbtn(g, seqRect(bRec), "REC", proc.recording, juce::Colour(255, 70, 60), 14);
+  pbtn(g, seqRect(bRest), "REST", false, kAmber, 14, !(proc.recording && !playing));
+  const float kv[3] = { (proc.tempo - 40.f) / 200.f, pt.swing, pt.gate };
+  const char* kl[3] = { "TEMPO", "SWING", "GATE" };
+  for (int i = 0; i < 3; i++) {
+    const juce::Point<float> c(600.f + 110.f * i, 58.f);
+    drawKnob(g, { -1, c, 32.f }, kv[i]);
+    g.setColour(juce::Colour(0xffb8b8bc)); g.setFont(font(15.f));
+    g.drawText(kl[i], juce::Rectangle<float>(c.x - 60, c.y + 40, 120, 20), juce::Justification::centred);
+  }
+  g.setColour(juce::Colour(0xff8a8a8e)); g.setFont(font(13.f)); g.drawText("LENGTH", juce::Rectangle<float>(900, 14, 150, 22), juce::Justification::centred);
+  pbtn(g, seqRect(bLenDown), "-", false, kAmber, 20); pbtn(g, seqRect(bLenUp), "+", false, kAmber, 20);
+  g.setColour(kAmber); g.setFont(font(25.f)); g.drawText(juce::String(pt.length), juce::Rectangle<float>(946, 40, 58, 46), juce::Justification::centred);
+  pbtn(g, seqRect(bRes), juce::String("STEP ") + kResNames[pt.res & 3], false, kAmber, 13);
+  pbtn(g, seqRect(bKey), "KEY TRANSP", proc.keyTranspose, kAmber, 12);
+  pbtn(g, seqRect(bSync), kSyncNames[juce::jlimit(0, 2, proc.sync)], proc.sync != syncInternal, juce::Colour(120, 200, 255), 12);
+  pbtn(g, seqRect(bClear), "CLEAR", false, kAmber, 13); pbtn(g, seqRect(bFactory), "FACTORY", false, kAmber, 13);
+  pbtn(g, seqRect(bImport), "IMPORT", false, kAmber, 13); pbtn(g, seqRect(bExport), "EXPORT", false, kAmber, 13);
+  const int pages = (pt.length + 15) / 16;
+  for (int t = 0; t < 4; t++) pbtn(g, { 20.f + t * 120.f, 152, 110, 28 }, juce::String(t * 16 + 1) + "-" + juce::String(t * 16 + 16), t == view, kAmber, 11, t >= pages);
+  g.setColour(juce::Colour(0xff6a6a6e)); g.setFont(font(13.f));
+  g.drawText("CLICK A STEP: ON / OFF  ·  DRAG UP / DOWN: NOTE  ·  ACCENT / TIE UNDER EACH STEP", juce::Rectangle<float>(515, 152, 970, 28), juce::Justification::centredLeft);
+  for (int i = 0; i < 16; i++) {
+    const int st = view * 16 + i;
+    const float x = 20 + i * 91.25f;
+    const bool active = st < pt.length;
+    const auto& s = pt.steps[st];
+    const bool on = active && (s.flags & sGate), acc = (s.flags & sAccent) != 0, tie = (s.flags & sTie) != 0;
+    const juce::Rectangle<float> cell(x, 190, 85, 205);
+    if (on) g.setGradientFill(juce::ColourGradient(acc ? juce::Colour(0xffffd9a0) : juce::Colour(0xffd9a86a), 0, 190, acc ? juce::Colour(0xffd0803c) : juce::Colour(0xff8a5a2c), 0, 395, false));
+    else g.setColour(active ? juce::Colour(0xff242427) : juce::Colour(0xff111112));
+    g.fillRoundedRectangle(cell, 6);
+    g.setColour(juce::Colours::black); g.drawRoundedRectangle(cell, 6, 1.5f);
+    if (playing && st == step) { g.setColour(juce::Colours::white); g.drawRoundedRectangle(cell, 6, 3.f); }
+    else if (proc.recording && !playing && active && st == cursor % juce::jmax(1, pt.length)) { g.setColour(juce::Colour(255, 70, 60)); g.drawRoundedRectangle(cell, 6, 3.f); }
+    g.setColour(on ? juce::Colour(0xff4a2c10) : juce::Colour(0xff5a5a5e)); g.setFont(font(13.f));
+    g.drawText(juce::String(st + 1), juce::Rectangle<float>(x + 8, 194, 60, 18), juce::Justification::centredLeft);
+    g.setColour(on ? juce::Colour(0xff1a0d05) : active ? juce::Colour(0xff4a4a4e) : juce::Colour(0xff2a2a2c)); g.setFont(font(24.f));
+    g.drawText(on ? noteName(s.note) : juce::String("-"), cell, juce::Justification::centred);
+    if (on && tie) { g.setColour(kAmber); g.fillRect(x + 79, 289.5f, 18.f, 6.f); }
+    pbtn(g, { x, 401, 40.5f, 57 }, "ACC", active && acc, kAmber, 10, !active);
+    pbtn(g, { x + 44.5f, 401, 40.5f, 57 }, "TIE", active && tie, kAmber, 10, !active);
+  }
+}
+
+bool TaurusEditor::confirmed(const juce::String& what, const juce::String& text) {
+  const double now = juce::Time::getMillisecondCounterHiRes();
+  if (confirmWhat == what && now < confirmUntil) { confirmWhat = {}; return true; }
+  confirmWhat = what; confirmUntil = now + 3000.0; flash(text);
+  return false;
+}
+
+void TaurusEditor::setSync(int s) {
+  proc.requestStop();
+  proc.sync = s;
+  flash(s == syncInternal ? "INTERNAL CLOCK" : s == syncExternal ? "FOLLOWING MIDI CLOCK IN" : "FOLLOWING THE HOST'S TRANSPORT");
+}
+
+void TaurusEditor::seqButton(int b) {
+  const bool playing = proc.seqPlaying.load() != 0;
+  switch (b) {
+    case bDisplay: showPatternMenu(); break;
+    case bPrev: case bNext: proc.selectPattern(proc.curPattern + (b == bNext ? 1 : -1)); seqViewPage = 0; break;
+    case bPlay:
+      if (proc.sync == syncExternal) flash("FOLLOWING MIDI CLOCK: START IT FROM YOUR MIDI GEAR");
+      else if (proc.sync == syncHost) flash("FOLLOWING THE HOST: PRESS PLAY IN YOUR DAW");
+      else if (playing) proc.requestStop(); else proc.requestPlay();
+      break;
+    case bRec: proc.recording = !proc.recording; flash(proc.recording ? (playing ? "REC: PLAY ALONG TO RECORD" : "REC: PLAY A NOTE FOR EACH STEP, REST TO SKIP") : "REC OFF"); break;
+    case bRest:
+      if (!(proc.recording && !playing)) { flash("REST: TURN ON REC WHILE STOPPED TO STEP-RECORD"); break; }
+      {
+        const int len = juce::jmax(1, proc.patterns[proc.curPattern].length), c = proc.seqCursor.load() % len;
+        proc.editPattern([&](Pattern& pt, juce::String&) { pt.steps[c].flags = 0; });
+        proc.setCursor((c + 1) % len);
+      }
+      break;
+    case bLenDown: case bLenUp: proc.editPattern([&](Pattern& pt, juce::String&) { pt.length = juce::jlimit(1, kMaxSteps, pt.length + (b == bLenUp ? 1 : -1)); }); break;
+    case bRes: proc.editPattern([&](Pattern& pt, juce::String&) { pt.res = (pt.res + 1) % kNumRes; }); break;
+    case bKey: proc.keyTranspose = !proc.keyTranspose; flash(proc.keyTranspose ? "KEY TRANSPOSE: PLAY A NOTE WHILE IT RUNS" : "KEY TRANSPOSE OFF"); break;
+    case bSync: setSync((proc.sync + 1) % 3); break;
+    case bClear:
+      if (confirmed("clear", "CLICK CLEAR AGAIN TO CLEAR THIS PATTERN")) { proc.editPattern([](Pattern& pt, juce::String&) { for (auto& s : pt.steps) s.flags = 0; }); flash("CLEARED"); }
+      break;
+    case bFactory:
+      if (confirmed("factory", "CLICK FACTORY AGAIN TO RESTORE THIS SLOT")) { proc.loadFactoryPattern(proc.curPattern); flash("FACTORY PATTERN RESTORED"); }
+      break;
+    case bImport:
+      chooser = std::make_unique<juce::FileChooser>("Import a MIDI file into this pattern", juce::File(), "*.mid;*.midi;*.smf;*.kar");
+      chooser->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles, [this](const juce::FileChooser& fc) {
+        const auto f = fc.getResult(); if (f.existsAsFile()) importFile(f);
+      });
+      break;
+    case bExport: {
+      const auto name = proc.patternNames[proc.curPattern].removeCharacters("\\/:*?\"<>|").trim();
+      chooser = std::make_unique<juce::FileChooser>("Export this pattern as a MIDI file",
+        juce::File::getSpecialLocation(juce::File::userDocumentsDirectory).getChildFile("Taurus2000 " + (name.isEmpty() ? juce::String("pattern") : name) + ".mid"), "*.mid");
+      chooser->launchAsync(juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles | juce::FileBrowserComponent::warnAboutOverwriting, [this](const juce::FileChooser& fc) {
+        const auto f = fc.getResult(); if (f != juce::File()) exportFile(f.withFileExtension("mid"));
+      });
+      break;
+    }
+    default: break;
+  }
+  repaint();
+}
+
+void TaurusEditor::seqKnob(int i, float v) {
+  v = juce::jlimit(0.f, 1.f, v);
+  if (i == 0) { proc.tempo = std::round(40.f + v * 200.f); flash("TEMPO " + juce::String((int)proc.tempo) + " BPM" + (proc.sync == syncHost ? " (HOST SETS IT NOW)" : "")); }
+  else if (i == 1) { proc.editPattern([&](Pattern& pt, juce::String&) { pt.swing = v; }); flash("SWING " + juce::String((int)std::round(swingPercent(v))) + "%"); }
+  else { proc.editPattern([&](Pattern& pt, juce::String&) { pt.gate = v; }); flash("GATE " + juce::String((int)std::round(100.f * gateFraction(v))) + "%"); }
+}
+
+void TaurusEditor::showPatternMenu() {
+  juce::PopupMenu menu;
+  menu.addSectionHeader("Sequencer patterns");
+  for (int i = 0; i < kNumPatterns; i++)
+    menu.addItem(i + 1, "P" + juce::String(i + 1).paddedLeft('0', 2) + "  " + proc.patternNames[i] + "  (" + juce::String(proc.patterns[i].length) + " steps)", true, i == proc.curPattern);
+  menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(this).withMousePosition(), [this](int r) {
+    if (r > 0) { proc.selectPattern(r - 1); seqViewPage = 0; repaint(); }
+  });
+}
+
+void TaurusEditor::importFile(const juce::File& f) {
+  juce::MemoryBlock mb;
+  if (!f.loadFileAsData(mb) || mb.getSize() > (1u << 24)) { flash("COULDN'T READ THAT FILE"); return; }
+  Pattern imported;
+  imported.res = proc.patterns[proc.curPattern].res;
+  float bpm = 120;
+  const int r = midiImport((const unsigned char*)mb.getData(), (int)mb.getSize(), imported, bpm);
+  if (r < 0) { flash(r == -2 ? "SMPTE-TIMED MIDI FILES AREN'T SUPPORTED" : r == -3 ? "NO NOTES IN THAT FILE" : "THAT ISN'T A MIDI FILE"); return; }
+  proc.editPattern([&](Pattern& pt, juce::String& name) {
+    imported.gate = pt.gate; imported.swing = 0;
+    pt = imported;
+    name = f.getFileNameWithoutExtension().substring(0, 24);
+  });
+  if (proc.sync == syncInternal) proc.tempo = juce::jlimit(40.f, 240.f, std::round(bpm));
+  seqViewPage = 0;
+  flash("IMPORTED " + juce::String(r) + " NOTES · " + juce::String(imported.length) + " STEPS · " + juce::String((int)proc.tempo) + " BPM");
+}
+
+void TaurusEditor::exportFile(const juce::File& f) {
+  Pattern pt; juce::String name;
+  { const juce::SpinLock::ScopedLockType l(proc.seqLock); pt = proc.patterns[proc.curPattern]; name = proc.patternNames[proc.curPattern]; }
+  std::vector<unsigned char> buf(65536);
+  const float bpm = proc.sync == syncHost && proc.hostBpm.load() > 1 ? proc.hostBpm.load() : proc.tempo;
+  const int n = midiExport(pt, bpm, proc.midiCfg.outCh - 1, name.toRawUTF8(), buf.data(), (int)buf.size());
+  if (n > 0 && f.replaceWithData(buf.data(), (size_t)n)) flash("SAVED " + f.getFileName().toUpperCase());
+  else flash("EXPORT FAILED");
+}
+
+// ---------- the MIDI page ----------
+static const char* kMidiRows[10] = { "MIDI IN CHANNEL", "PROGRAM CHANGE IN", "PITCH BEND RANGE", "VELOCITY", "MIDI OUT",
+                                     "OUT CHANNEL", "MIDI THRU", "KNOBS SEND CC", "SEND CLOCK", "SEQUENCER SYNC" };
+
+juce::String TaurusEditor::midiRowValue(int row) const {
+  static const char* vel[] = { "OFF", "LIGHT", "MEDIUM", "STRONG", "FULL" };
+  const auto& c = proc.midiCfg;
+  auto onoff = [](bool b) { return juce::String(b ? "ON" : "OFF"); };
+  switch (row) {
+    case 0: return c.inCh ? juce::String(c.inCh) : juce::String("OMNI");
+    case 1: return onoff(c.progIn);
+    case 2: return juce::String::fromUTF8("\xc2\xb1 ") + juce::String(c.bend);
+    case 3: return vel[juce::jlimit(0, 4, c.vel)];
+    case 4: return onoff(c.out);
+    case 5: return juce::String(c.outCh);
+    case 6: return onoff(c.thru);
+    case 7: return onoff(c.ccOut);
+    case 8: return onoff(c.clockOut);
+    default: return kSyncNames[juce::jlimit(0, 2, proc.sync)];
+  }
+}
+
+void TaurusEditor::midiRowStep(int row, int d) {
+  auto& c = proc.midiCfg;
+  switch (row) {
+    case 0: c.inCh = (c.inCh + d + 17) % 17; break;
+    case 1: c.progIn = !c.progIn; break;
+    case 2: c.bend = juce::jlimit(1, 12, c.bend + d); break;
+    case 3: c.vel = juce::jlimit(0, 4, c.vel + d); break;
+    case 4: c.out = !c.out; break;
+    case 5: c.outCh = (c.outCh - 1 + d + 16) % 16 + 1; break;
+    case 6: c.thru = !c.thru; break;
+    case 7: c.ccOut = !c.ccOut; break;
+    case 8: c.clockOut = !c.clockOut; break;
+    default: setSync((proc.sync + (d > 0 ? 1 : 2)) % 3); break;
+  }
+  repaint();
+}
+
+void TaurusEditor::drawMidi(juce::Graphics& g) {
+  g.setColour(juce::Colour(0xff0c0c0d)); g.fillRect(0.f, 0.f, W, H);
+  for (int r = 0; r < 10; r++) {
+    const float y = 20.f + r * 40.f;
+    g.setColour(juce::Colour(0xffc8c8cc)); g.setFont(font(19.f));
+    g.drawText(kMidiRows[r], juce::Rectangle<float>(36, y, 340, 34), juce::Justification::centredLeft);
+    pbtn(g, { 380, y, 50, 34 }, "<", false, kAmber, 14); pbtn(g, { 612, y, 50, 34 }, ">", false, kAmber, 14);
+    const auto v = midiRowValue(r);
+    const juce::Rectangle<float> box(436, y, 170, 34);
+    g.setColour(juce::Colour(0xff1a0d05)); g.fillRoundedRectangle(box, 4);
+    g.setColour(juce::Colours::black); g.drawRoundedRectangle(box, 4, 1.5f);
+    g.setColour(v == "OFF" ? juce::Colour(0xff7a5a3a) : kAmber); g.setFont(font(19.f)); g.drawText(v, box, juce::Justification::centred);
+  }
+  pbtn(g, { 36, 428, 150, 38 }, "ALL NOTES OFF", false, kAmber, 12);
+  drawLed(g, { 222, 447 }, juce::jmin(1.f, midiGlow), juce::Colour(255, 60, 40));
+  drawLed(g, { 290, 447 }, juce::jmin(1.f, midiOutGlow), juce::Colour(90, 255, 140));
+  g.setColour(juce::Colour(0xff8a8a8e)); g.setFont(font(14.f));
+  g.drawText("IN", juce::Rectangle<float>(234, 438, 40, 18), juce::Justification::centredLeft);
+  g.drawText("OUT", juce::Rectangle<float>(302, 438, 50, 18), juce::Justification::centredLeft);
+  g.drawText(proc.wrapperType == juce::AudioProcessor::wrapperType_Standalone ? "DEVICES: OPTIONS > AUDIO/MIDI SETTINGS" : "MIDI IN AND OUT GO THROUGH YOUR DAW",
+             juce::Rectangle<float>(350, 438, 340, 18), juce::Justification::centredLeft, true);
+  const juce::Rectangle<float> box(700, 14, 780, 452);
+  g.setColour(juce::Colour(0xff141416)); g.fillRoundedRectangle(box, 6);
+  g.setColour(juce::Colour(0xff2c2c30)); g.drawRoundedRectangle(box, 6, 1.2f);
+  g.setColour(kAmber); g.setFont(font(19.f)); g.drawText("CC MAP  ·  IN, AND OUT WITH KNOBS SEND CC", juce::Rectangle<float>(722, 26, 740, 26), juce::Justification::centredLeft);
+  for (size_t i = 0; i < ccList.size(); i++) {
+    const int c = (int)i / 14, r = (int)i % 14;
+    const float x = 722.f + c * 255.f, y = 64.f + r * 27.5f;
+    g.setColour(kAmber); g.setFont(font(14.f)); g.drawText(ccList[i].first, juce::Rectangle<float>(x, y, 36, 18), juce::Justification::centredLeft);
+    g.setColour(juce::Colour(0xffb8b8bc)); g.drawText(ccList[i].second, juce::Rectangle<float>(x + 38, y, 210, 18), juce::Justification::centredLeft, true);
+  }
 }

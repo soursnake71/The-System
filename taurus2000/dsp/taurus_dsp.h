@@ -8,6 +8,7 @@
 //   -> mixer (B-MIX-A) -> 24 dB/oct transistor ladder VCF (cutoff, emphasis,
 //   contour amount/attack/decay) -> VCA (attack, sustain, decay) -> output,
 // then the effects rack (taurus_fx.h): TC DELAY -> REV 7, in stereo.
+// The step sequencer (taurus_seq.h) plays the voice sample-accurately inside render().
 // Monophonic with low-note priority, glide, an octave switch and a decay (release) switch.
 #pragma once
 
@@ -57,6 +58,7 @@ struct Rng {
 }  // namespace t2k
 
 #include "taurus_fx.h"
+#include "taurus_seq.h"
 
 namespace t2k {
 
@@ -161,13 +163,36 @@ class Synth {
   void init(float sampleRate) {
     sr = sampleRate; ampEnv.sr = filtEnv.sr = sr;
     reverb.sr = delay.sr = sr; reverb.clear(); delay.clear(); revWasOn = dlyWasOn = false;
-    for (auto& h : held) h = false;
-    curNote = -1; pitch = targetPitch = 36.f;
+    for (int i = 0; i < 128; i++) held[i] = sustained[i] = trKey[i] = false;
+    curNote = -1; pitch = targetPitch = 36.f; sustain = false;
+    seq.playing = false; seq.playStep = -1; seq.nOut = seq.nRec = 0;
   }
   void setParam(int id, float v) { if (id >= 0 && id < kNumParams) param[id] = clampf(v, 0.f, 1.f); }
 
-  // low-note priority, single trigger: a new gate only when no pedal was down
+  // A played note (pedal, keyboard, MIDI in). With KEY TRANSPOSE on, a pedal pressed while the
+  // sequencer runs transposes the pattern instead of sounding; with REC on it's recorded too.
   void noteOn(int note, int vel) {
+    if (note < 0 || note > 127) return;
+    if (seq.keyTranspose && seq.playing && !seq.recording) { trKey[note] = true; seq.transpose = note - 36; return; }
+    sustained[note] = false;
+    if (seq.recording) seq.record(note);
+    voiceOn(note, vel);
+  }
+  void noteOff(int note) {
+    if (note < 0 || note > 127) return;
+    if (trKey[note]) { trKey[note] = false; return; }
+    if (sustain) { sustained[note] = true; return; }   // the sustain pedal holds it
+    voiceOff(note);
+  }
+  void setSustain(bool on) {
+    sustain = on;
+    if (!on) for (int i = 0; i < 128; i++) if (sustained[i]) { sustained[i] = false; voiceOff(i); }
+  }
+  void pressure(float v) { press = clampf(v, 0.f, 1.f); }          // channel aftertouch opens the filter
+  float velSens = 0.25f;                                            // 0: velocity ignored .. 1: full range
+
+  // the voice itself: low-note priority, single trigger (a new gate only when no note was down)
+  void voiceOn(int note, int vel) {
     if (note < 0 || note > 127) return;
     const bool wasEmpty = lowest() < 0;
     held[note] = true;
@@ -176,23 +201,44 @@ class Synth {
     if (lo != curNote) { curNote = lo; targetPitch = (float)lo; if (wasEmpty && !glideOn()) pitch = targetPitch; }
     if (wasEmpty) { ampEnv.gateOn(); filtEnv.gateOn(); activity = 1; }
   }
-  void noteOff(int note) {
+  void voiceOff(int note) {
     if (note < 0 || note > 127) return;
     held[note] = false;
     const int lo = lowest();
     if (lo < 0) { ampEnv.gateOff(); filtEnv.gateOff(); }
     else if (lo != curNote) { curNote = lo; targetPitch = (float)lo; }
   }
-  void allNotesOff() { for (auto& h : held) h = false; ampEnv.gateOff(); filtEnv.gateOff(); }
+  void allNotesOff() { for (int i = 0; i < 128; i++) held[i] = sustained[i] = trKey[i] = false; ampEnv.gateOff(); filtEnv.gateOff(); }
+  void resetControllers() { bend = 0; mod = 0; press = 0; setSustain(false); }
   void pitchBend(float semis) { bend = semis; }
   void modWheel(float v) { mod = clampf(v, 0.f, 1.f); }
   bool gate() const { return lowest() >= 0; }
   float level() const { return meter; }
   float activity = 0;   // MIDI/trigger activity for the panel LED
 
-  // stereo out: the mono synth voice, then the effects rack
+  Sequencer seq;
+
+  // stereo out: the mono synth voice (split wherever the sequencer has a step to play), then the rack
+  // (the sequencer's outgoing MIDI and recorded steps collect in seq.out / seq.rec until the
+  // front end reads them and resets nOut / nRec)
   void render(float* outL, float* outR, int n) {
-    float* out = outL;
+    seq.setRate(sr);
+    float peak = 0;
+    for (int pos = 0;;) {
+      seq.fireDue(*this, pos);
+      if (pos >= n) break;
+      const int len = seq.samplesUntil(n - pos);
+      if (len <= 0) continue;
+      const float p = renderVoice(outL + pos, len);
+      if (p > peak) peak = p;
+      seq.advance(len);
+      pos += len;
+    }
+    renderRack(outL, outR, n, peak);
+  }
+
+ private:
+  float renderVoice(float* out, int n) {
     // the voice in use: the sliders, or one of the three fixed voices
     const int mode = (int)(param[pMode] * 3.f + 0.5f);
     const float* P = param;
@@ -219,8 +265,9 @@ class Synth {
     const float beat = P[pBeat] * 0.35f;                              // up to 35 cents of beating
     const float oscB = (float)((int)(P[pOscB] * 24.f + 0.5f) - 12);   // osc B interval, ±12 semitones
     const float mixA = P[pMix], gainA = 0.55f * mixA + 0.1f, gainB = 0.55f * (1.f - mixA) + 0.1f;
-    const float baseCut = 3.3f + P[pCutoff] * 10.f + (param[pFilterKnob] - 0.5f) * 4.f + mod * 3.f;  // log2 Hz
-    const float envAmt = P[pContourAmt] * 7.f;
+    const float baseCut = 3.3f + P[pCutoff] * 10.f + (param[pFilterKnob] - 0.5f) * 4.f + mod * 3.f + press * 2.5f;  // log2 Hz
+    const float soft = velSens * (1.f - velocity);                    // how much a soft note is held back
+    const float envAmt = P[pContourAmt] * 7.f * (1.f - 0.6f * soft);
     const float k = P[pEmphasis] * P[pEmphasis] * 4.15f;
     const float vol = param[pVolume] * param[pVolume] * 1.8f;
     const float kbdTrack = 0.5f;                                      // half keyboard tracking
@@ -239,13 +286,17 @@ class Synth {
       const float fc = clampf(exp2f_(cutLog), 20.f, sr * 0.45f);
       const float g = tanf_(3.14159265f * fc / sr);
       float y = ladder.tick(osc * 1.4f, g, k) * (1.f + k * 0.4f);
-      y *= ae * vol * (0.75f + 0.25f * velocity);
+      y *= ae * vol * (1.f - soft);
       // DC blocker and the output stage's soft saturation
       const float dc = y - dcX + 0.9995f * dcY; dcX = y; dcY = dc;
       y = tanhf_(dc * 1.1f) / 1.1f;
       out[i] = y;
       const float a = fabsf_(y); if (a > peak) peak = a;
     }
+    return peak;
+  }
+
+  void renderRack(float* outL, float* outR, int n, float peak) {
     for (int i = 0; i < n; i++) outR[i] = outL[i];
     // the rack: a unit switched off passes the dry sound; switched back on, it starts clean
     const bool dlyOn = param[pDlyOn] > 0.5f, revOn = param[pRevOn] > 0.5f;
@@ -268,8 +319,8 @@ class Synth {
     if (!gate() && ampEnv.stage == Envelope::Idle) ladder.s[0] *= 0.99f;
   }
 
- private:
-  bool held[128];
+  bool held[128], sustained[128], trKey[128], sustain = false;
+  float press = 0;
   int curNote = -1;
   float pitch = 36, targetPitch = 36, bend = 0, mod = 0, velocity = 1, meter = 0;
   float driftA = 0, driftB = 0, dcX = 0, dcY = 0;

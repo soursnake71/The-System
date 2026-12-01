@@ -35,17 +35,28 @@ async function startAudio() {
   await ctx.audioWorklet.addModule('worklet.js');
   node = new AudioWorkletNode(ctx, 'taurus2000', { numberOfInputs: 0, outputChannelCount: [2] });
   node.connect(ctx.destination);
-  node.port.onmessage = (e) => { meter = e.data; };
+  node.port.onmessage = (e) => {
+    const m = e.data;
+    if (m.midi) midiOut(m.midi);                       // the sequencer's notes and clock
+    if (m.rec) applyRec(m.rec, m.cursor);              // steps it recorded
+    if (m.level !== undefined) { meter = m; if (m.seq) seqLive = m.seq; }
+  };
   node.port.postMessage({ wasm: await fetch('t2k.wasm').then(r => r.arrayBuffer()) });
   node.port.postMessage({ params });
+  syncEngine();
   if (ctx.state !== 'running') await ctx.resume();
 }
-const setParam = (name, v) => { const i = P[name]; params[i] = Math.max(0, Math.min(1, v)); send({ param: [i, params[i]] }); save(); };
+// fromMidi: moved by an incoming CC, so it isn't echoed back out
+const setParam = (name, v, fromMidi) => {
+  const i = P[name]; params[i] = Math.max(0, Math.min(1, v)); send({ param: [i, params[i]] }); save();
+  if (!fromMidi) ccOut(name, params[i]);
+};
 // a synth preset sets the synth only: the effects rack stays as it is
-function loadPreset(i) {
+function loadPreset(i, fromMidi) {
   presetIndex = (i + PRESETS.length) % PRESETS.length; randomSound = false;
   ORDER.forEach((k, j) => { params[j] = PRESETS[presetIndex].params[k]; });
   send({ params }); save(); showPreset(); draw();
+  if (!fromMidi && midiCfg.out && midiCfg.ccOut) midiOut([0xC0 | outCh(), presetIndex & 127]);
 }
 // RANDOM: a new playable sound on the VARIABLE sliders (volume, tune and octave stay where they are)
 function randomize() {
@@ -60,9 +71,11 @@ function randomize() {
   for (const [k, x] of Object.entries(v)) params[P[k]] = k === 'oscb' ? (x + 12) / 24 : k === 'mode' || k.endsWith('on') ? x : x / 10;
   randomSound = true;
   send({ params }); save(); showPreset(); draw();
+  ORDER.forEach(k => ccOut(k, params[P[k]]));
 }
-const noteOn = (n, v = 100) => send({ on: [n, v] });
-const noteOff = (n) => send({ off: n });
+// notes played here (pedals, computer keyboard) also go to MIDI OUT, unless they only transpose the sequencer
+const noteOn = (n, v = 100) => { send({ on: [n, v] }); if (!(seq.key && seqLive.playing && !seq.rec)) midiOut([0x90 | outCh(), n, v]); };
+const noteOff = (n) => { send({ off: n }); midiOut([0x80 | outCh(), n, 0]); };
 
 // ---------- the panel ----------
 const canvas = $('panel'), g = canvas.getContext('2d');
@@ -150,6 +163,8 @@ function roundRect(x, y, w, h, r) { g.beginPath(); g.roundRect ? g.roundRect(x, 
 function draw() {
   g.setTransform(scale, 0, 0, scale, 0, 0);
   if (page === 'rack') { drawRack(); return; }
+  if (page === 'seq') { drawSeq(); return; }
+  if (page === 'midi') { drawMidi(); return; }
   g.drawImage(face, 0, 0, W, H);
   for (const [name, k] of Object.entries(layout.knobs)) drawKnob(k, params[P[name]]);
   const variable = mode() === 0;
@@ -271,8 +286,386 @@ function setFx(h, v) {
   readout[h.u.key] = { until: performance.now() + 1500, text: h.label + ' ' + fxText(h.name, params[P[h.name]]) };
 }
 
+// ---------- MIDI settings (MIDI page) ----------
+const MIDI_STORE = 't2k-midi';
+const VEL = [0, 0.25, 0.5, 0.75, 1], VEL_NAMES = ['OFF', 'LIGHT', 'MEDIUM', 'STRONG', 'FULL'];
+const midiCfg = Object.assign({ inCh: 0, progIn: true, bend: 2, vel: 1, out: false, outCh: 1, thru: false, ccOut: false, clockOut: false },
+  (() => { try { return JSON.parse(localStorage.getItem(MIDI_STORE)) || {}; } catch (e) { return {}; } })());
+const saveMidi = () => { try { localStorage.setItem(MIDI_STORE, JSON.stringify(midiCfg)); } catch (e) {} };
+const CC = presetFile.cc, PNAMES = presetFile.names, PSTEPS = presetFile.steps;
+const CC_TO = {}; for (const [k, c] of Object.entries(CC)) CC_TO[c] = k;
+let midiOutFlash = 0, midiStatusText = 'No MIDI devices';
+let webMidiOut = [];
+
+// ---------- sequencer state (SEQ page) ----------
+const SEQ_STORE = 't2k-seq';
+const FACTORY = presetFile.patterns;
+const copyPat = (p) => JSON.parse(JSON.stringify(p));
+const seq = { patterns: FACTORY.map(copyPat), cur: 0, tempo: 120, sync: 0, key: false, rec: false, view: 0 };
+try {
+  const s = JSON.parse(localStorage.getItem(SEQ_STORE));
+  if (s && Array.isArray(s.patterns) && s.patterns.length === 16) Object.assign(seq, { patterns: s.patterns, cur: s.cur || 0, tempo: s.tempo || 120, sync: s.sync || 0, key: !!s.key });
+} catch (e) {}
+const saveSeq = () => { try { localStorage.setItem(SEQ_STORE, JSON.stringify({ patterns: seq.patterns, cur: seq.cur, tempo: seq.tempo, sync: seq.sync, key: seq.key })); } catch (e) {} };
+let seqLive = { playing: 0, step: -1, cursor: 0, transpose: 0 };
+let seqMsg = { text: '', until: 0 };
+const pat = () => seq.patterns[seq.cur];
+const sendPattern = () => send({ pattern: pat() });
+const sendSeqOpts = () => send({ seqOpts: { sync: seq.sync, key: seq.key, clock: midiCfg.out && midiCfg.clockOut, notes: midiCfg.out, channel: midiCfg.outCh - 1, rec: seq.rec } });
+function syncEngine() { sendPattern(); send({ tempo: seq.tempo }); sendSeqOpts(); send({ velSens: VEL[midiCfg.vel] }); }
+const seqEdited = () => { saveSeq(); sendPattern(); draw(); };
+const flash = (t) => { seqMsg = { text: t, until: performance.now() + 2500 }; draw(); };
+const NOTE_NAMES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
+const noteName = (n) => NOTE_NAMES[n % 12] + (Math.floor(n / 12) - 1);
+const RES_NAMES = ['1/16', '1/8', '1/16T', '1/8T'], SYNC_NAMES = ['INT CLOCK', 'MIDI CLOCK'];
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+
+// ---------- MIDI out: Web MIDI outputs, and the Android app's USB / Bluetooth devices ----------
+function midiOut(bytes) {
+  if (!midiCfg.out || !bytes.length) return;
+  midiOutFlash = 1;
+  for (const o of webMidiOut) try { o.send(bytes); } catch (e) {}
+  if (window.T2KAndroid && T2KAndroid.send) T2KAndroid.send(bytes.join(','));
+}
+const outCh = () => midiCfg.outCh - 1;
+// a knob moved on screen sends its CC (KNOBS SEND CC on the MIDI page)
+function ccOut(name, v) { if (midiCfg.out && midiCfg.ccOut && CC[name] != null) midiOut([0xB0 | outCh(), CC[name], Math.round(v * 127)]); }
+
+// ---------- MIDI in ----------
+function midiIn(st, d1 = 0, d2 = 0) {
+  if (st >= 0xF8) {      // real time: clock, start, continue, stop
+    if (st === 0xFA || st === 0xFB || st === 0xFC) midiFlash = 1;
+    if (seq.sync === 1 && st >= 0xF8 && st <= 0xFC) send({ rt: st });
+    return;
+  }
+  if (st === 0xF2) { if (seq.sync === 1) send({ spp: d1 | (d2 << 7) }); return; }
+  if (st >= 0xF0) return;
+  const type = st & 0xF0, ch = st & 15;
+  if (midiCfg.inCh && ch !== midiCfg.inCh - 1) return;
+  midiFlash = 1;
+  if (midiCfg.thru) midiOut(type === 0xC0 || type === 0xD0 ? [st, d1] : [st, d1, d2]);
+  if (type === 0x90 && d2 > 0) { send({ on: [d1, d2] }); lit.add(d1); drawPedals(); }
+  else if (type === 0x80 || type === 0x90) { send({ off: d1 }); lit.delete(d1); drawPedals(); }
+  else if (type === 0xE0) send({ bend: (((d2 << 7) | d1) - 8192) / 8192 * midiCfg.bend });
+  else if (type === 0xD0) send({ pressure: d1 / 127 });
+  else if (type === 0xC0) { if (midiCfg.progIn) loadPreset(d1 % PRESETS.length, true); }
+  else if (type === 0xB0) {
+    if (d1 === 1) send({ mod: d2 / 127 });
+    else if (d1 === 64) send({ sustain: d2 >= 64 ? 1 : 0 });
+    else if (d1 === 120 || d1 === 123) { send({ panic: true }); lit.clear(); drawPedals(); }
+    else if (d1 === 121) send({ resetCtl: true });
+    else if (CC_TO[d1]) {
+      const k = CC_TO[d1], steps = PSTEPS[k];
+      let v = d2 / 127;
+      if (steps === 2) v = d2 >= 64 ? 1 : 0; else if (steps > 2) v = Math.round(v * (steps - 1)) / (steps - 1);
+      setParam(k, v, true);
+    }
+  }
+}
+window.T2K_midi = midiIn;                                    // called by the Android app
+window.T2K_midiStatus = (s) => { midiStatusText = s; $('midi').textContent = s.length > 26 ? s.slice(0, 25) + '…' : s; };
+if (navigator.requestMIDIAccess) {
+  navigator.requestMIDIAccess().then((acc) => {
+    const hook = () => {
+      const ins = [...acc.inputs.values()], outs = [...acc.outputs.values()];
+      ins.forEach(inp => { inp.onmidimessage = (m) => midiIn(m.data[0], m.data[1], m.data[2]); });
+      webMidiOut = outs;
+      window.T2K_midiStatus(ins.length || outs.length ? `IN: ${ins.map(i => i.name).join(', ') || '—'} · OUT: ${outs.map(o => o.name).join(', ') || '—'}` : 'No MIDI devices');
+    };
+    hook(); acc.onstatechange = hook;
+  }).catch(() => {});
+}
+
+// ---------- the sequencer page ----------
+const SQ = {
+  display: [20, 14, 500, 70], prev: [20, 92, 70, 50], next: [100, 92, 70, 50], play: [190, 92, 110, 50], rec: [310, 92, 110, 50], rest: [430, 92, 90, 50],
+  knobs: [['tempo', 'TEMPO', 600], ['swing', 'SWING', 710], ['gate', 'GATE', 820]], knobY: 58, knobR: 32,
+  lenDown: [900, 40, 46, 46], lenUp: [1004, 40, 46, 46], res: [900, 96, 150, 46],
+  key: [1070, 40, 130, 46], sync: [1070, 96, 130, 46], clear: [1220, 40, 120, 46], factory: [1220, 96, 120, 46],
+  imp: [1360, 40, 120, 46], exp: [1360, 96, 120, 46],
+  tabY: 152, tabH: 28, cellY: 190, cellH: 205, stripY: 401, stripH: 57, cellW: 85,
+};
+const cellX = (i) => 20 + i * 91.25;
+const SEQ_BUTTONS = ['prev', 'next', 'play', 'rec', 'rest', 'lenDown', 'lenUp', 'res', 'key', 'sync', 'clear', 'factory', 'imp', 'exp', 'display'];
+const seqView = () => {
+  const pages = Math.ceil(pat().length / 16);
+  const v = seqLive.playing && seqLive.step >= 0 ? Math.floor(seqLive.step / 16) : seq.view;
+  return Math.min(v, pages - 1);
+};
+function pbtn(r, label, lit, col = [255, 179, 71], size = 14, dim = false) {
+  g.fillStyle = lit ? `rgba(${col},0.3)` : dim ? '#161618' : '#232326'; roundRect(r[0], r[1], r[2], r[3], 5); g.fill();
+  g.strokeStyle = lit ? `rgba(${col},0.95)` : '#47474b'; g.lineWidth = 1.2; g.stroke();
+  g.fillStyle = lit ? `rgb(${col})` : dim ? '#4a4a4e' : '#dcdcdc'; g.font = `${size}px Michroma, sans-serif`;
+  g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(label, r[0] + r[2] / 2, r[1] + r[3] / 2 + 1); g.textBaseline = 'alphabetic';
+}
+const clip = (text, w) => { let t = text; while (t.length > 3 && g.measureText(t).width > w) t = t.slice(0, -2) + '…'; return t; };
+function drawSeq() {
+  g.fillStyle = '#0c0c0d'; g.fillRect(0, 0, W, H);
+  const p = pat(), now = performance.now(), view = seqView();
+  // display
+  const [dx, dy, dw, dh] = SQ.display;
+  g.fillStyle = '#1a0d05'; roundRect(dx, dy, dw, dh, 4); g.fill(); g.strokeStyle = '#000'; g.lineWidth = 2; g.stroke();
+  g.save(); g.shadowColor = 'rgba(255,160,60,.6)'; g.shadowBlur = 8; g.fillStyle = '#ffb347'; g.textAlign = 'left';
+  g.font = '22px Michroma, sans-serif'; g.fillText(clip(`P${String(seq.cur + 1).padStart(2, '0')} ${p.name.toUpperCase()}`, dw - 28), dx + 14, dy + 32);
+  g.font = '12px Michroma, sans-serif'; g.fillStyle = '#d08a3a';
+  const tr = seqLive.transpose ? ` · KEY ${seqLive.transpose > 0 ? '+' : ''}${seqLive.transpose}` : '';
+  const info = now < seqMsg.until ? seqMsg.text
+    : `${seq.sync === 1 ? 'MIDI CLOCK' : seq.tempo + ' BPM'} · ${p.length} STEPS · ${RES_NAMES[p.res]} · SWING ${Math.round(50 + 25 * p.swing)}%${tr}`;
+  g.fillText(clip(info, dw - 28), dx + 14, dy + 56);
+  g.restore();
+  pbtn(SQ.prev, '<', false); pbtn(SQ.next, '>', false);
+  pbtn(SQ.play, seqLive.playing ? 'STOP' : 'PLAY', !!seqLive.playing, [90, 255, 140]);
+  pbtn(SQ.rec, 'REC', seq.rec, [255, 70, 60]);
+  pbtn(SQ.rest, 'REST', false, undefined, 14, !(seq.rec && !seqLive.playing));
+  const kv = { tempo: (seq.tempo - 40) / 200, swing: p.swing, gate: p.gate };
+  for (const [name, label, x] of SQ.knobs) {
+    drawKnob({ pos: [x, SQ.knobY], r: SQ.knobR }, kv[name]);
+    g.fillStyle = '#b8b8bc'; g.font = '12px Michroma, sans-serif'; g.textAlign = 'center'; g.fillText(label, x, SQ.knobY + 56);
+  }
+  g.fillStyle = '#8a8a8e'; g.font = '11px Michroma, sans-serif'; g.textAlign = 'center'; g.fillText('LENGTH', 975, 30);
+  pbtn(SQ.lenDown, '-', false, undefined, 20); pbtn(SQ.lenUp, '+', false, undefined, 20);
+  g.fillStyle = '#ffb347'; g.font = '20px Michroma, sans-serif'; g.fillText(String(p.length), 975, 71);
+  pbtn(SQ.res, 'STEP ' + RES_NAMES[p.res], false, undefined, 13);
+  pbtn(SQ.key, 'KEY TRANSP', seq.key, undefined, 12); pbtn(SQ.sync, SYNC_NAMES[seq.sync], seq.sync === 1, [120, 200, 255], 12);
+  pbtn(SQ.clear, 'CLEAR', false, undefined, 13); pbtn(SQ.factory, 'FACTORY', false, undefined, 13);
+  pbtn(SQ.imp, 'IMPORT', false, undefined, 13); pbtn(SQ.exp, 'EXPORT', false, undefined, 13);
+  // page tabs (16 steps each)
+  const pages = Math.ceil(p.length / 16);
+  for (let t = 0; t < 4; t++) pbtn([20 + t * 120, SQ.tabY, 110, SQ.tabH], `${t * 16 + 1}-${t * 16 + 16}`, t === view, undefined, 11, t >= pages);
+  g.fillStyle = '#6a6a6e'; g.font = '11px Michroma, sans-serif'; g.textAlign = 'left';
+  g.fillText('TAP A STEP: ON / OFF  ·  DRAG UP / DOWN: NOTE  ·  ACCENT / TIE UNDER EACH STEP', 515, SQ.tabY + 19);
+  // the steps
+  for (let i = 0; i < 16; i++) {
+    const s = view * 16 + i, x = cellX(i), active = s < p.length, [note, f] = p.steps[s];
+    const on = active && (f & 1), acc = f & 2, tie = f & 4;
+    if (on) {
+      const grd = g.createLinearGradient(0, SQ.cellY, 0, SQ.cellY + SQ.cellH);
+      grd.addColorStop(0, acc ? '#ffd9a0' : '#d9a86a'); grd.addColorStop(1, acc ? '#d0803c' : '#8a5a2c');
+      g.fillStyle = grd;
+    } else g.fillStyle = active ? '#242427' : '#111112';
+    roundRect(x, SQ.cellY, SQ.cellW, SQ.cellH, 6); g.fill(); g.strokeStyle = '#000'; g.lineWidth = 1.5; g.stroke();
+    if (seqLive.playing && s === seqLive.step) {
+      g.save(); g.shadowColor = 'rgba(255,255,255,0.9)'; g.shadowBlur = 14; g.strokeStyle = '#fff'; g.lineWidth = 3; roundRect(x, SQ.cellY, SQ.cellW, SQ.cellH, 6); g.stroke(); g.restore();
+    } else if (seq.rec && !seqLive.playing && active && s === seqLive.cursor % p.length) {
+      g.strokeStyle = '#ff463c'; g.lineWidth = 3; roundRect(x, SQ.cellY, SQ.cellW, SQ.cellH, 6); g.stroke();
+    }
+    g.textAlign = 'left'; g.font = '11px Michroma, sans-serif'; g.fillStyle = on ? '#4a2c10' : '#5a5a5e'; g.fillText(String(s + 1), x + 8, SQ.cellY + 18);
+    g.textAlign = 'center'; g.font = '19px Michroma, sans-serif'; g.fillStyle = on ? '#1a0d05' : active ? '#4a4a4e' : '#2a2a2c';
+    g.fillText(on ? noteName(note) : '–', x + SQ.cellW / 2, SQ.cellY + SQ.cellH / 2 + 8);
+    if (on && tie) { g.fillStyle = '#ffb347'; g.fillRect(x + SQ.cellW - 6, SQ.cellY + SQ.cellH / 2 - 3, 18, 6); }
+    pbtn([x, SQ.stripY, SQ.cellW / 2 - 2, SQ.stripH], 'ACC', active && !!acc, [255, 179, 71], 10, !active);
+    pbtn([x + SQ.cellW / 2 + 2, SQ.stripY, SQ.cellW / 2 - 2, SQ.stripH], 'TIE', active && !!tie, [255, 179, 71], 10, !active);
+  }
+}
+const inRect = (r, x, y) => x >= r[0] && x <= r[0] + r[2] && y >= r[1] && y <= r[1] + r[3];
+function seqHit(x, y) {
+  for (const k of SEQ_BUTTONS) if (inRect(SQ[k], x, y)) return { kind: 'sbtn', name: k };
+  for (const [name, , kx] of SQ.knobs) if (Math.hypot(x - kx, y - SQ.knobY) < SQ.knobR * 1.4) return { kind: 'sknob', name };
+  if (y >= SQ.tabY && y <= SQ.tabY + SQ.tabH) { const t = Math.floor((x - 20) / 120); if (t >= 0 && t < 4 && x - 20 - t * 120 <= 110) return { kind: 'tab', t }; }
+  const i = Math.floor((x - 20) / 91.25);
+  if (i >= 0 && i < 16 && x - cellX(i) <= SQ.cellW) {
+    const s = seqView() * 16 + i;
+    if (s >= pat().length) return null;
+    if (y >= SQ.cellY && y <= SQ.cellY + SQ.cellH) return { kind: 'cell', s };
+    if (y >= SQ.stripY && y <= SQ.stripY + SQ.stripH) return { kind: x - cellX(i) < SQ.cellW / 2 ? 'acc' : 'tie', s };
+  }
+  return null;
+}
+let confirmState = { what: '', until: 0 };
+const confirmed = (what, text) => {
+  if (confirmState.what === what && performance.now() < confirmState.until) { confirmState.what = ''; return true; }
+  confirmState = { what, until: performance.now() + 3000 }; flash(text); return false;
+};
+function seqButton(name) {
+  const p = pat();
+  switch (name) {
+    case 'prev': case 'next': seq.cur = (seq.cur + (name === 'next' ? 1 : 15)) % 16; seq.view = 0; seqEdited(); break;
+    case 'play':
+      if (seq.sync === 1) { flash('FOLLOWING MIDI CLOCK: START IT FROM YOUR MIDI GEAR'); break; }
+      send(seqLive.playing ? { stop: true } : { play: true }); seqLive.playing = seqLive.playing ? 0 : 1; break;
+    case 'rec': seq.rec = !seq.rec; sendSeqOpts(); flash(seq.rec ? (seqLive.playing ? 'REC: PLAY ALONG TO RECORD' : 'REC: PLAY A PEDAL FOR EACH STEP, REST TO SKIP') : 'REC OFF'); break;
+    case 'rest':
+      if (!(seq.rec && !seqLive.playing)) { flash('REST: TURN ON REC WHILE STOPPED TO STEP-RECORD'); break; }
+      { const c = seqLive.cursor % p.length; p.steps[c][1] = 0; seqLive.cursor = (c + 1) % p.length; send({ cursor: seqLive.cursor }); seqEdited(); }
+      break;
+    case 'lenDown': p.length = Math.max(1, p.length - 1); seqEdited(); break;
+    case 'lenUp': p.length = Math.min(64, p.length + 1); seqEdited(); break;
+    case 'res': p.res = (p.res + 1) % 4; seqEdited(); break;
+    case 'key': seq.key = !seq.key; if (!seq.key) send({ transpose: 0 }); sendSeqOpts(); saveSeq(); flash(seq.key ? 'KEY TRANSPOSE: PRESS A PEDAL WHILE IT PLAYS' : 'KEY TRANSPOSE OFF'); break;
+    case 'sync': setSync(seq.sync ? 0 : 1); break;
+    case 'clear': if (confirmed('clear', 'TAP CLEAR AGAIN TO CLEAR THIS PATTERN')) { p.steps = p.steps.map(([n]) => [n, 0]); seqEdited(); flash('CLEARED'); } break;
+    case 'factory': if (confirmed('factory', 'TAP FACTORY AGAIN TO RESTORE THIS SLOT')) { seq.patterns[seq.cur] = copyPat(FACTORY[seq.cur]); seqEdited(); flash('FACTORY PATTERN RESTORED'); } break;
+    case 'imp': $('midifile').click(); break;
+    case 'exp': exportMidi(); break;
+    case 'display': openPatternMenu(); break;
+  }
+  draw();
+}
+function setSync(v) {
+  if (seqLive.playing) { send({ stop: true }); seqLive.playing = 0; }
+  seq.sync = v; sendSeqOpts(); saveSeq();
+  flash(v ? 'FOLLOWING MIDI CLOCK IN' : 'INTERNAL CLOCK');
+}
+function setSeqKnob(name, v) {
+  v = clamp(v, 0, 1);
+  const p = pat();
+  if (name === 'tempo') { seq.tempo = Math.round(40 + v * 200); send({ tempo: seq.tempo }); saveSeq(); flash(`TEMPO ${seq.tempo} BPM`); }
+  else if (name === 'swing') { p.swing = v; seqEdited(); flash(`SWING ${Math.round(50 + 25 * v)}%`); }
+  else { p.gate = v; seqEdited(); flash(`GATE ${Math.round(100 * (0.05 + 0.95 * v))}%`); }
+}
+function seqDown(e, x, y) {
+  const h = seqHit(x, y);
+  if (!h) return false;
+  const p = pat();
+  if (h.kind === 'sbtn') seqButton(h.name);
+  else if (h.kind === 'tab') { if (h.t < Math.ceil(p.length / 16)) seq.view = h.t; }
+  else if (h.kind === 'acc' || h.kind === 'tie') { p.steps[h.s][1] ^= h.kind === 'acc' ? 2 : 4; seqEdited(); }
+  else if (h.kind === 'sknob') drags.set(e.pointerId, { seq: true, kind: 'sknob', name: h.name, y0: y, v0: h.name === 'tempo' ? (seq.tempo - 40) / 200 : p[h.name] });
+  else if (h.kind === 'cell') drags.set(e.pointerId, { seq: true, kind: 'cell', s: h.s, y0: y, n0: p.steps[h.s][0], moved: false });
+  draw();
+  return true;
+}
+function seqMove(d, x, y) {
+  if (d.kind === 'sknob') setSeqKnob(d.name, d.v0 + (d.y0 - y) / 180);
+  else if (d.kind === 'cell') {
+    const semis = Math.round((d.y0 - y) / 12);
+    if (semis === 0 && !d.moved) return;
+    d.moved = true;
+    const st = pat().steps[d.s];
+    st[0] = clamp(d.n0 + semis, 12, 96); st[1] |= 1;
+    seqEdited(); flash(`STEP ${d.s + 1}: ${noteName(st[0])}`);
+  }
+}
+function seqUp(d) {
+  if (d.kind !== 'cell' || d.moved) return;
+  const st = pat().steps[d.s];
+  st[1] = st[1] & 1 ? 0 : (st[1] | 1);
+  seqLive.cursor = d.s; send({ cursor: d.s });
+  seqEdited();
+}
+function applyRec(a, cursor) {
+  const p = pat();
+  for (let i = 0; i < a.length; i += 3) p.steps[a[i]] = [a[i + 1], a[i + 2]];
+  if (cursor != null) seqLive.cursor = cursor;
+  saveSeq(); draw();
+}
+function openPatternMenu() {
+  const list = document.querySelector('#menu .list'); list.innerHTML = '';
+  const h = document.createElement('h3'); h.textContent = 'SEQUENCER PATTERNS'; list.appendChild(h);
+  seq.patterns.forEach((p, i) => {
+    const d = document.createElement('div'); d.className = 'item' + (i === seq.cur ? ' cur' : '');
+    d.textContent = `P${String(i + 1).padStart(2, '0')}  ${p.name}  ·  ${p.length} steps`;
+    d.onclick = () => { seq.cur = i; seq.view = 0; seqEdited(); $('menu').classList.remove('on'); };
+    list.appendChild(d);
+  });
+  $('menu').classList.add('on');
+}
+
+// ---------- MIDI files: the engine's own reader / writer (t2k.wasm), on this thread ----------
+let fileWasm = null;
+async function fileEngine() {
+  if (!fileWasm) fileWasm = (await WebAssembly.instantiate(await fetch('t2k.wasm').then(r => r.arrayBuffer()), {})).instance.exports;
+  return fileWasm;
+}
+async function importMidi(buf, name) {
+  const e = await fileEngine(), bytes = new Uint8Array(buf);
+  if (bytes.length > e.fileBufferSize()) { flash('THAT FILE IS TOO BIG'); return; }
+  new Uint8Array(e.memory.buffer, e.fileBuffer(), bytes.length).set(bytes);
+  const p = pat(), r = e.fileImport(bytes.length, p.res);
+  if (r < 0) { flash(r === -2 ? 'SMPTE-TIMED MIDI FILES AREN\'T SUPPORTED' : r === -3 ? 'NO NOTES IN THAT FILE' : 'THAT ISN\'T A MIDI FILE'); return; }
+  const steps = [];
+  for (let i = 0; i < 64; i++) { const v = e.filePatStep(i); steps.push([v & 255, v >> 8]); }
+  seq.patterns[seq.cur] = { name: name.replace(/\.(mid|midi|smf|kar)$/i, '').slice(0, 24) || 'Imported', length: e.filePatLength(), res: p.res, swing: 0, gate: p.gate, steps };
+  if (seq.sync === 0) { seq.tempo = Math.round(clamp(e.fileBpm(), 40, 240)); send({ tempo: seq.tempo }); }
+  seq.view = 0; seqEdited();
+  flash(`IMPORTED ${r} NOTES · ${e.filePatLength()} STEPS · ${seq.tempo} BPM`);
+}
+async function exportMidi() {
+  const e = await fileEngine(), p = pat();
+  e.fileSetPattern(p.length, p.res, p.swing, p.gate);
+  p.steps.forEach(([n, f], i) => e.fileSetStep(i, n, f));
+  const ascii = p.name.replace(/[^\x20-\x7e]/g, '').slice(0, 100);
+  const nm = new Uint8Array(e.memory.buffer, e.fileNameBuffer(), 128); nm.fill(0);
+  for (let i = 0; i < ascii.length; i++) nm[i] = ascii.charCodeAt(i);
+  const n = e.fileExport(seq.tempo, midiCfg.outCh - 1);
+  if (n <= 0) { flash('EXPORT FAILED'); return; }
+  const bytes = new Uint8Array(e.memory.buffer, e.fileBuffer(), n).slice();
+  const file = `Taurus2000 ${ascii.replace(/[\\/:*?"<>|]/g, '').trim() || 'pattern'}.mid`;
+  if (window.T2KAndroid && T2KAndroid.saveFile) {
+    let bin = ''; bytes.forEach(b => { bin += String.fromCharCode(b); });
+    T2KAndroid.saveFile(file, btoa(bin)); flash('CHOOSE WHERE TO SAVE IT');
+  } else {
+    const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([bytes], { type: 'audio/midi' })); a.download = file;
+    document.body.appendChild(a); a.click(); a.remove(); flash('SAVED ' + file.toUpperCase());
+  }
+  window.T2K_lastExport = bytes;
+}
+window.T2K_saved = (ok, name) => flash(ok ? 'SAVED ' + String(name).toUpperCase() : 'NOT SAVED');
+$('midifile').onchange = async (ev) => {
+  const f = ev.target.files && ev.target.files[0];
+  if (f) await importMidi(await f.arrayBuffer(), f.name);
+  ev.target.value = '';
+};
+
+// ---------- the MIDI page ----------
+const onoff = (b) => b ? 'ON' : 'OFF';
+const MROWS = [
+  ['MIDI IN CHANNEL', () => midiCfg.inCh ? String(midiCfg.inCh) : 'OMNI', (d) => { midiCfg.inCh = (midiCfg.inCh + d + 17) % 17; }],
+  ['PROGRAM CHANGE IN', () => onoff(midiCfg.progIn), () => { midiCfg.progIn = !midiCfg.progIn; }],
+  ['PITCH BEND RANGE', () => '± ' + midiCfg.bend, (d) => { midiCfg.bend = clamp(midiCfg.bend + d, 1, 12); }],
+  ['VELOCITY', () => VEL_NAMES[midiCfg.vel], (d) => { midiCfg.vel = clamp(midiCfg.vel + d, 0, 4); send({ velSens: VEL[midiCfg.vel] }); }],
+  ['MIDI OUT', () => onoff(midiCfg.out), () => { midiCfg.out = !midiCfg.out; sendSeqOpts(); }],
+  ['OUT CHANNEL', () => String(midiCfg.outCh), (d) => { midiCfg.outCh = (midiCfg.outCh - 1 + d + 16) % 16 + 1; sendSeqOpts(); }],
+  ['MIDI THRU', () => onoff(midiCfg.thru), () => { midiCfg.thru = !midiCfg.thru; }],
+  ['KNOBS SEND CC', () => onoff(midiCfg.ccOut), () => { midiCfg.ccOut = !midiCfg.ccOut; }],
+  ['SEND CLOCK', () => onoff(midiCfg.clockOut), () => { midiCfg.clockOut = !midiCfg.clockOut; sendSeqOpts(); }],
+  ['SEQUENCER SYNC', () => SYNC_NAMES[seq.sync], () => setSync(seq.sync ? 0 : 1)],
+];
+const mrow = (i) => { const y = 20 + i * 40; return { prev: [380, y, 50, 34], val: [436, y, 170, 34], next: [612, y, 50, 34], y }; };
+const PANIC = [36, 428, 150, 38];
+const CC_LIST = (() => {
+  const a = Object.keys(CC).map(k => [CC[k], PNAMES[k]]);
+  a.push([1, 'Mod wheel: filter'], [64, 'Sustain pedal'], [120, 'All sound off'], [121, 'Reset controllers'], [123, 'All notes off']);
+  a.sort((p, q) => p[0] - q[0]);
+  return a.concat([['PB', 'Pitch bend'], ['AT', 'Aftertouch: filter'], ['PC', 'Program change: preset']]);
+})();
+function drawMidi() {
+  g.fillStyle = '#0c0c0d'; g.fillRect(0, 0, W, H);
+  MROWS.forEach(([label, val], i) => {
+    const r = mrow(i);
+    g.fillStyle = '#c8c8cc'; g.font = '15px Michroma, sans-serif'; g.textAlign = 'left'; g.textBaseline = 'middle';
+    g.fillText(label, 36, r.y + 18); g.textBaseline = 'alphabetic';
+    pbtn(r.prev, '<', false); pbtn(r.next, '>', false);
+    const v = val(), lit = v !== 'OFF';
+    g.fillStyle = '#1a0d05'; roundRect(r.val[0], r.val[1], r.val[2], r.val[3], 4); g.fill(); g.strokeStyle = '#000'; g.lineWidth = 1.5; g.stroke();
+    g.fillStyle = lit ? '#ffb347' : '#7a5a3a'; g.font = '15px Michroma, sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
+    g.fillText(v, r.val[0] + r.val[2] / 2, r.val[1] + r.val[3] / 2 + 1); g.textBaseline = 'alphabetic';
+  });
+  pbtn(PANIC, 'ALL NOTES OFF', false, undefined, 12);
+  drawLed([222, 447], Math.min(1, midiFlash), [255, 60, 40]); drawLed([290, 447], Math.min(1, midiOutFlash), [90, 255, 140]);
+  g.fillStyle = '#8a8a8e'; g.font = '11px Michroma, sans-serif'; g.textAlign = 'left'; g.fillText('IN', 234, 451); g.fillText('OUT', 302, 451);
+  g.fillText(clip(midiStatusText, 300), 350, 451);
+  // the CC map
+  g.fillStyle = '#141416'; roundRect(700, 14, 780, 452, 6); g.fill(); g.strokeStyle = '#2c2c30'; g.lineWidth = 1.2; g.stroke();
+  g.fillStyle = '#ffb347'; g.font = '15px Michroma, sans-serif'; g.textAlign = 'left'; g.fillText('CC MAP  ·  IN, AND OUT WITH KNOBS SEND CC', 722, 44);
+  CC_LIST.forEach(([cc, name], i) => {
+    const c = Math.floor(i / 14), r = i % 14, x = 722 + c * 255, y = 76 + r * 27.5;
+    g.fillStyle = '#ffb347'; g.font = '11px Michroma, sans-serif'; g.fillText(String(cc), x, y);
+    g.fillStyle = '#b8b8bc'; g.fillText(clip(name.toUpperCase(), 205), x + 38, y);
+  });
+}
+function midiDown(e, x, y) {
+  if (inRect(PANIC, x, y)) { send({ panic: true }); lit.clear(); drawPedals(); midiOut([0xB0 | outCh(), 123, 0]); draw(); return true; }
+  for (let i = 0; i < MROWS.length; i++) {
+    const r = mrow(i), act = MROWS[i][2];
+    if (inRect(r.prev, x, y)) { act(-1); saveMidi(); draw(); return true; }
+    if (inRect(r.next, x, y) || inRect(r.val, x, y)) { act(1); saveMidi(); draw(); return true; }
+  }
+  return false;
+}
+
 function animate() {
-  midiFlash *= 0.85;
+  midiFlash *= 0.85; midiOutFlash *= 0.85;
   draw();
   requestAnimationFrame(animate);
 }
@@ -292,6 +685,11 @@ function hit(x, y) {
 }
 const drags = new Map();
 canvas.addEventListener('pointerdown', (e) => {
+  if (page === 'seq' || page === 'midi') {
+    const [x, y] = toPanel(e);
+    if ((page === 'seq' ? seqDown : midiDown)(e, x, y)) { e.preventDefault(); canvas.setPointerCapture(e.pointerId); }
+    return;
+  }
   const [x, y] = toPanel(e), h = page === 'rack' ? rackHit(x, y) : hit(x, y);
   if (!h) return;
   e.preventDefault(); canvas.setPointerCapture(e.pointerId);
@@ -315,16 +713,18 @@ canvas.addEventListener('pointerdown', (e) => {
 });
 canvas.addEventListener('pointermove', (e) => {
   const d = drags.get(e.pointerId); if (!d) return;
-  const [, y] = toPanel(e);
+  const [x, y] = toPanel(e);
+  if (d.seq) { seqMove(d, x, y); return; }
   if (d.kind === 'slider') setParam(d.name, (d.s.bottom - y) / (d.s.bottom - d.s.top));
   else if (d.u) setFx(d, d.v0 + (d.y0 - y) / 180);
   else setParam(d.name, d.v0 + (d.y0 - y) / 180);
   draw();
 });
-const endDrag = (e) => drags.delete(e.pointerId);
+const endDrag = (e) => { const d = drags.get(e.pointerId); drags.delete(e.pointerId); if (d && d.seq && e.type === 'pointerup') seqUp(d); };
 canvas.addEventListener('pointerup', endDrag); canvas.addEventListener('pointercancel', endDrag);
 canvas.addEventListener('dblclick', (e) => {   // double-tap a knob or slider: back to its preset value
   const [x, y] = toPanel(e);
+  if (page === 'seq' || page === 'midi') return;
   if (page === 'rack') { const h = rackHit(x, y); if (h && h.kind === 'knob') { setFx(h, h.u.presets[fxPreset[h.u.key]].params[h.name]); draw(); } return; }
   const h = hit(x, y);
   if (h && (h.kind === 'knob' || h.kind === 'slider')) { setParam(h.name, PRESETS[presetIndex].params[h.name]); draw(); }
@@ -337,7 +737,10 @@ function showPreset() {
     : `${String(presetIndex + 1).padStart(3, '0')} ${p.name.toUpperCase()}<small>${p.category}</small>`;
 }
 $('rnd').onclick = randomize;
-$('fx').onclick = () => { page = page === 'rack' ? 'panel' : 'rack'; $('fx').textContent = page === 'rack' ? 'PANEL' : 'FX'; $('fx').classList.toggle('on', page === 'rack'); draw(); };
+// the page buttons: FX (effects rack), SEQ (sequencer), MIDI; tap the lit one to go back to the panel
+const TABS = [['fx', 'rack'], ['seqb', 'seq'], ['midib', 'midi']];
+function setPage(pg) { page = page === pg ? 'panel' : pg; for (const [id, q] of TABS) $(id).classList.toggle('on', page === q); draw(); }
+for (const [id, q] of TABS) $(id).onclick = () => setPage(q);
 function openFxMenu(u) {
   const list = document.querySelector('#menu .list'); list.innerHTML = '';
   const h = document.createElement('h3'); h.textContent = u.title + ' PRESETS'; list.appendChild(h);
@@ -413,32 +816,8 @@ pc.addEventListener('pointerup', pedalUp); pc.addEventListener('pointercancel', 
 
 // computer keyboard: A W S E D F T G Y H U J K = C .. C
 const KEYS = 'awsedftgyhujk';
-addEventListener('keydown', (e) => { if (e.repeat) return; const i = KEYS.indexOf(e.key.toLowerCase()); if (i >= 0) { lit.add(BASE_NOTE + i); noteOn(BASE_NOTE + i); drawPedals(); } });
+addEventListener('keydown', (e) => { if (e.code === 'Space') { e.preventDefault(); if (!e.repeat) seqButton('play'); return; } if (e.repeat) return; const i = KEYS.indexOf(e.key.toLowerCase()); if (i >= 0) { lit.add(BASE_NOTE + i); noteOn(BASE_NOTE + i); drawPedals(); } });
 addEventListener('keyup', (e) => { const i = KEYS.indexOf(e.key.toLowerCase()); if (i >= 0) { lit.delete(BASE_NOTE + i); noteOff(BASE_NOTE + i); drawPedals(); } });
-
-// ---------- MIDI: Web MIDI where the browser has it, or the Android app's bridge ----------
-function midiMessage(st, d1, d2) {
-  midiFlash = 1;
-  const type = st & 0xf0;
-  if (type === 0x90 && d2 > 0) { noteOn(d1, d2); lit.add(d1); drawPedals(); }
-  else if (type === 0x80 || (type === 0x90 && d2 === 0)) { noteOff(d1); lit.delete(d1); drawPedals(); }
-  else if (type === 0xe0) send({ bend: (((d2 << 7) | d1) - 8192) / 8192 * 2 });
-  else if (type === 0xb0) {
-    if (d1 === 1) send({ mod: d2 / 127 });
-    else if (d1 === 74) { setParam('cutoff', d2 / 127); draw(); }
-    else if (d1 === 71) { setParam('emphasis', d2 / 127); draw(); }
-    else if (d1 === 7) { setParam('volume', d2 / 127); draw(); }
-    else if (d1 === 123 || d1 === 120) { send({ panic: true }); lit.clear(); drawPedals(); }
-  } else if (type === 0xc0) loadPreset(d1 % PRESETS.length);
-}
-window.T2K_midi = midiMessage;                       // called by the Android app
-window.T2K_midiStatus = (s) => { $('midi').textContent = s; };
-if (navigator.requestMIDIAccess) {
-  navigator.requestMIDIAccess().then((acc) => {
-    const hook = () => { let n = 0; for (const inp of acc.inputs.values()) { inp.onmidimessage = (m) => midiMessage(m.data[0], m.data[1], m.data[2]); n++; } $('midi').textContent = n ? `MIDI ${n} in` : 'MIDI —'; };
-    hook(); acc.onstatechange = hook;
-  }).catch(() => {});
-}
 
 // ---------- start ----------
 showPreset();
@@ -446,6 +825,6 @@ addEventListener('resize', fit);
 fit();
 requestAnimationFrame(animate);
 $('go').onclick = async () => { $('start').remove(); await startAudio(); };
-window.T2K = { setParam, loadPreset, randomize, applyFx: (k, i) => applyFx(UNITS.find(u => u.key === k), i), noteOn, noteOff,
+window.T2K = { setParam, loadPreset, randomize, midiIn, seq: () => seq, seqLive: () => seqLive, midiCfg: () => midiCfg, setPage, seqButton, importMidi, exportMidi, applyFx: (k, i) => applyFx(UNITS.find(u => u.key === k), i), noteOn, noteOff,
   params: () => params, preset: () => presetIndex, meter: () => meter, page: () => page };
 })();

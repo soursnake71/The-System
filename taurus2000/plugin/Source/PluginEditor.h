@@ -2,8 +2,8 @@
 #include "PluginProcessor.h"
 
 // The panel: the faceplate photo with every knob, slider, switch, button and LED live on it,
-// and an LCD strip underneath to browse the 100 presets, roll a RANDOM sound, and flip to the
-// effects rack (FX): the REV 7 reverb and the TC DELAY, with their own presets.
+// and an LCD strip underneath to browse the 100 presets, roll a RANDOM sound, and flip to the other
+// pages: FX (the REV 7 reverb and TC DELAY rack), SEQ (the step sequencer) and MIDI (settings, CC map).
 class TaurusEditor : public juce::AudioProcessorEditor, private juce::Timer {
  public:
   explicit TaurusEditor(TaurusProcessor&);
@@ -19,8 +19,10 @@ class TaurusEditor : public juce::AudioProcessorEditor, private juce::Timer {
   struct Knob { int param; juce::Point<float> pos; float r; };
   struct Slider { int param; float x, top, bottom; bool red; };
   struct Button { int param; int modeValue; juce::Point<float> pos; float size; bool pink; };
-  struct Hit { enum Kind { None, Knob, Slider, Switch, Button, Prev, Next, Lcd, Random, Fx,
-                           RackKnob, RackOn, RackExtra, RackPrev, RackNext, RackDisplay } kind = None; int index = -1; int unit = 0; };
+  struct Hit { enum Kind { None, Knob, Slider, Switch, Button, Prev, Next, Lcd, Random, PageFx, PageSeq, PageMidi,
+                           RackKnob, RackOn, RackExtra, RackPrev, RackNext, RackDisplay,
+                           SeqBtn, SeqKnob, SeqTab, SeqCell, SeqAcc, SeqTie, MidiPrev, MidiNext, Panic } kind = None; int index = -1; int unit = 0; };
+  enum class Page { Panel, Rack, Seq, Midi };
   // one unit of the effects rack (positions as in the Android app's rack page)
   struct Unit { const char* title; const char* sub; float x; int extra; const char* extraLabel;
                 int knobs[5]; const char* labels[5]; juce::Colour face0, face1, screen, ink; };
@@ -35,8 +37,16 @@ class TaurusEditor : public juce::AudioProcessorEditor, private juce::Timer {
   std::vector<Button> buttons;
   struct { float x, w, h, cy, lo, mid, hi; } sw {};
   juce::Point<float> ledMidi, ledGate, ledPitch, ledFilter;
-  float midiGlow = 0;
-  bool rackPage = false;
+  float midiGlow = 0, midiOutGlow = 0;
+  Page page = Page::Panel;
+  // the SEQ page
+  enum SeqB { bDisplay, bPrev, bNext, bPlay, bRec, bRest, bLenDown, bLenUp, bRes, bKey, bSync, bClear, bFactory, bImport, bExport, kNumSeqB };
+  int seqViewPage = 0, dragNote0 = 0;
+  bool dragMoved = false;
+  juce::String msg, confirmWhat;
+  double msgUntil = 0, confirmUntil = 0;
+  std::unique_ptr<juce::FileChooser> chooser;
+  std::vector<std::pair<juce::String, juce::String>> ccList;
   Unit units[2];
   struct { double until = 0; juce::String text; } readout[2];
   Hit drag; float dragY0 = 0, dragV0 = 0;
@@ -63,4 +73,19 @@ class TaurusEditor : public juce::AudioProcessorEditor, private juce::Timer {
   juce::String fxText(int param, float v) const;
   void showFxMenu(int u);
   juce::Font font(float h) const { return juce::Font(juce::FontOptions(michroma).withHeight(h)); }
+  void pbtn(juce::Graphics&, juce::Rectangle<float>, const juce::String&, bool lit, juce::Colour c, float size, bool dim = false);
+  void drawSeq(juce::Graphics&);
+  void drawMidi(juce::Graphics&);
+  static juce::Rectangle<float> seqRect(int b);
+  int seqView() const;
+  void seqButton(int b);
+  void seqKnob(int i, float v);
+  void flash(const juce::String& t) { msg = t; msgUntil = juce::Time::getMillisecondCounterHiRes() + 2500.0; repaint(); }
+  bool confirmed(const juce::String& what, const juce::String& text);
+  void setSync(int s);
+  void showPatternMenu();
+  void importFile(const juce::File&);
+  void exportFile(const juce::File&);
+  juce::String midiRowValue(int row) const;
+  void midiRowStep(int row, int d);
 };

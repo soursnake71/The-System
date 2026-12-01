@@ -212,10 +212,51 @@ DELAY = [
 ]
 assert len({p['name'] for p in REVERB}) == len(REVERB) and len({p['name'] for p in DELAY}) == len(DELAY)
 
+# ---- MIDI: the CC that moves each control (in and out). Standard numbers where there is one
+# (7 volume, 5/65 portamento, 71-74 sound controllers, 91 reverb); the rest from the free ranges.
+CC = dict(volume=7, tune=9, beat=12, glide=5, octave=13, mix=14, oscb=15, attack=73, sustain=16, decay=72,
+          cutoff=74, emphasis=71, camount=17, cattack=18, cdecay=19, filter=20, glideon=65, decayon=21, octaveon=22, mode=23,
+          revon=24, revtype=25, revtime=26, revpre=27, revhf=28, revmix=91,
+          dlyon=30, dlytime=31, dlyfdbk=75, dlymod=76, dlyduck=77, dlymix=78, dlypp=79)
+assert len(set(CC.values())) == len(CC) and not set(CC.values()) & {0, 1, 6, 32, 38, 64, 98, 99, 100, 101} and all(v < 120 for v in CC.values())
+
+# ---- sequencer: the factory patterns (the other slots start empty). Steps: 'C2' etc. = note,
+# '.' = rest, '-' = tie the step before into this one (same note held), a trailing '!' = accent.
+NOTE = {'C': 0, 'D': 2, 'E': 4, 'F': 5, 'G': 7, 'A': 9, 'B': 11}
+def note(t):
+    n = NOTE[t[0]] + (1 if '#' in t else -1 if t[1] == 'b' else 0)
+    return 12 * (int(t.rstrip('!')[-1]) + 1) + n
+def pattern(name, steps, res=0, swing=0.0, gate=0.5):
+    out = []
+    for t in steps.split():
+        if t == '.': out.append([out[-1][0] if out else 36, 0])
+        elif t == '-': out[-1][1] |= 4; out.append([out[-1][0], 1])
+        else: out.append([note(t), 1 | (2 if t.endswith('!') else 0)])
+    assert 1 <= len(out) <= 64, name
+    if min(n for n, f in out if f & 1) < 33:    # the engine sounds notes an octave down, as the pedals do
+        out = [[n + 12, f] for n, f in out]
+    return {'name': name, 'length': len(out), 'res': res, 'swing': swing, 'gate': gate,
+            'steps': out + [[36, 0]] * (64 - len(out))}
+PATTERNS = [
+    pattern('Root Pulse', 'C2! C2 C2 C2 C2! C2 C2 C2 C2! C2 C2 C2 C2! C2 C2 C2', gate=0.4),
+    pattern('Octave Jump', 'C2! C3 C2 C3 C2! C3 C2 C3 Bb1! Bb2 Bb1 Bb2 F1! F2 G1 G2', gate=0.35),
+    pattern('Root Fifth Drive', 'E1! . E1 B1 E1! . E1 B1 G1! . G1 D2 A1! . A1 B1', gate=0.45),
+    pattern('Disco Octaves', 'A1! A2 A1 A2 A1! A2 A1 A2 F1! F2 F1 F2 G1! G2 G1 G2', swing=0.2, gate=0.3),
+    pattern('Gallop', 'D2! D2 D2 . D2! D2 D2 . C2! C2 C2 . A1! A1 A1 .', gate=0.4),
+    pattern('Seven Eight Prog', 'C2! . C2 Eb2 . F2 G2 C2! . C2 Eb2 . Bb1 G1', gate=0.55),
+    pattern('Minor Walk', 'A1! - B1 C2 D2! - C2 B1 G1! - A1 B1 E1! - E2 D2', res=1, gate=0.7),
+    pattern('Swell Changes', 'C2! - - - - - - - Ab1! - - - - - - - F1! - - - - - - - G1! - - - - - - -', res=1, gate=1.0),
+    pattern('Triplet Roll', 'G1! G1 G1 G1! G1 G1 F1! F1 F1 Eb1! F1 G1', res=2, gate=0.4),
+    pattern('Slide Lead', 'C2! - Eb2 - G2 - Bb2 - C3! - Bb2 G2 Eb2 - C2 .', gate=0.8),
+]
+while len(PATTERNS) < 16: PATTERNS.append({'name': 'Empty %d' % (len(PATTERNS) + 1), 'length': 16, 'res': 0, 'swing': 0.0, 'gate': 0.5, 'steps': [[36, 0]] * 64})
+
 # the engine's defaults (taurus_dsp.h) are REV 7 preset 1, switched on, and TC DELAY preset 1, switched off
 import re
 hdr = open(os.path.join(HERE, '..', 'dsp', 'taurus_dsp.h')).read()
-defaults = {m[0]: float(m[1]) for m in re.findall(r'\{"(\w+)", "[^"]+", ([0-9.]+)f', hdr)}
+PARAMS = re.findall(r'\{"(\w+)", "([^"]+)", ([0-9.]+)f, (\d+)\}', hdr)   # id, name, default, steps
+defaults = {m[0]: float(m[2]) for m in PARAMS}
+assert [m[0] for m in PARAMS] == ORDER + REV_ORDER + DLY_ORDER, 'parameter order differs from taurus_dsp.h'
 want = dict(REVERB[0]['params']); want.update(DELAY[0]['params']); want['dlyon'] = 0.0
 for k, v in want.items():
     assert abs(defaults[k] - v) < 0.002, 'taurus_dsp.h default for %s should be %.4f, is %.4f' % (k, v, defaults[k])
@@ -225,7 +266,9 @@ assert len({n for n, _, _ in P}) == 100, 'duplicate names'
 out = [{'name': n, 'category': c, 'params': norm(p)} for n, c, p in P]
 json.dump({'order': ORDER, 'presets': out,
            'fx': {'order': REV_ORDER + DLY_ORDER, 'revTypes': REV_TYPES, 'defaults': {k: defaults[k] for k in REV_ORDER + DLY_ORDER},
-                  'reverb': REVERB, 'delay': DELAY}},
+                  'reverb': REVERB, 'delay': DELAY},
+           'cc': CC, 'patterns': PATTERNS,
+           'names': {m[0]: m[1] for m in PARAMS}, 'steps': {m[0]: int(m[3]) for m in PARAMS}},
           open(os.path.join(HERE, 'presets.json'), 'w'), indent=1)
 
 with open(os.path.join(HERE, '..', 'dsp', 'presets.h'), 'w') as f:
@@ -242,5 +285,12 @@ with open(os.path.join(HERE, '..', 'dsp', 'presets.h'), 'w') as f:
         for p in lst:
             f.write('  {"%s", {%s}},\n' % (p['name'], ', '.join('%.6ff' % p['params'][k] for k in order)))
         f.write('};\n')
-    f.write('}  // namespace t2k\n')
+    names = ORDER + REV_ORDER + DLY_ORDER
+    f.write('\n// MIDI CC for each parameter, in parameter order\nstatic const unsigned char kParamCC[%d] = { %s };\n' % (len(names), ', '.join(str(CC[k]) for k in names)))
+    f.write('\n// the sequencer\'s factory patterns: name, length, step size, swing, gate, then note / flags per step\n')
+    f.write('struct FactoryPattern { const char* name; int length, res; float swing, gate; unsigned char steps[128]; };\n')
+    f.write('static const int kNumFactoryPatterns = %d;\nstatic const FactoryPattern kFactoryPatterns[kNumFactoryPatterns] = {\n' % len(PATTERNS))
+    for p in PATTERNS:
+        f.write('  {"%s", %d, %d, %.3ff, %.3ff, {%s}},\n' % (p['name'], p['length'], p['res'], p['swing'], p['gate'], ','.join('%d,%d' % tuple(x) for x in p['steps'])))
+    f.write('};\n}  // namespace t2k\n')
 print(len(out), 'presets,', len(REVERB), 'reverb,', len(DELAY), 'delay')
