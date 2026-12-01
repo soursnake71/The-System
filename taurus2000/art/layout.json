@@ -1,0 +1,226 @@
+{
+ "width": 1500,
+ "height": 476,
+ "knobs": {
+  "volume": {
+   "pos": [
+    148,
+    188
+   ],
+   "r": 48
+  },
+  "tune": {
+   "pos": [
+    360,
+    110
+   ],
+   "r": 34
+  },
+  "beat": {
+   "pos": [
+    358,
+    238
+   ],
+   "r": 34
+  },
+  "filter": {
+   "pos": [
+    1354,
+    192
+   ],
+   "r": 50
+  }
+ },
+ "sliders": {
+  "glide": {
+   "x": 438,
+   "top": 114,
+   "bottom": 234,
+   "led": "white"
+  },
+  "mix": {
+   "x": 550,
+   "top": 114,
+   "bottom": 234,
+   "led": "white"
+  },
+  "oscb": {
+   "x": 602,
+   "top": 114,
+   "bottom": 234,
+   "led": "white"
+  },
+  "attack": {
+   "x": 654,
+   "top": 114,
+   "bottom": 234,
+   "led": "red"
+  },
+  "sustain": {
+   "x": 706,
+   "top": 114,
+   "bottom": 234,
+   "led": "red"
+  },
+  "decay": {
+   "x": 758,
+   "top": 114,
+   "bottom": 234,
+   "led": "red"
+  },
+  "cutoff": {
+   "x": 810,
+   "top": 114,
+   "bottom": 234,
+   "led": "white"
+  },
+  "emphasis": {
+   "x": 862,
+   "top": 114,
+   "bottom": 234,
+   "led": "white"
+  },
+  "camount": {
+   "x": 914,
+   "top": 114,
+   "bottom": 234,
+   "led": "white"
+  },
+  "cattack": {
+   "x": 966,
+   "top": 114,
+   "bottom": 234,
+   "led": "white"
+  },
+  "cdecay": {
+   "x": 1018,
+   "top": 114,
+   "bottom": 234,
+   "led": "white"
+  }
+ },
+ "buttons": {
+  "variable": {
+   "pos": [
+    152,
+    380
+   ],
+   "size": 46,
+   "color": "pink"
+  },
+  "taurus": {
+   "pos": [
+    352,
+    380
+   ],
+   "size": 46,
+   "color": "blue"
+  },
+  "tuba": {
+   "pos": [
+    550,
+    380
+   ],
+   "size": 46,
+   "color": "blue"
+  },
+  "bass": {
+   "pos": [
+    748,
+    380
+   ],
+   "size": 46,
+   "color": "blue"
+  },
+  "glideon": {
+   "pos": [
+    948,
+    380
+   ],
+   "size": 46,
+   "color": "pink"
+  },
+  "decayon": {
+   "pos": [
+    1148,
+    380
+   ],
+   "size": 46,
+   "color": "pink"
+  },
+  "octaveon": {
+   "pos": [
+    1346,
+    380
+   ],
+   "size": 46,
+   "color": "pink"
+  }
+ },
+ "octaveSwitch": {
+  "x": 500,
+  "w": 18,
+  "h": 48,
+  "cy": 174,
+  "stops": {
+   "lo": 188,
+   "mid": 174,
+   "hi": 160
+  }
+ },
+ "jacks": {
+  "midi": {
+   "pos": [
+    98,
+    70
+   ],
+   "r": 26
+  },
+  "phones": {
+   "pos": [
+    222,
+    64
+   ],
+   "r": 14
+  },
+  "pitchcv": {
+   "pos": [
+    1294,
+    68
+   ],
+   "r": 16
+  },
+  "filtercv": {
+   "pos": [
+    1348,
+    68
+   ],
+   "r": 16
+  },
+  "gate": {
+   "pos": [
+    1400,
+    68
+   ],
+   "r": 16
+  }
+ },
+ "leds": {
+  "pitchcv": [
+   1294,
+   44
+  ],
+  "filtercv": [
+   1348,
+   44
+  ],
+  "gate": [
+   1400,
+   44
+  ],
+  "midi": [
+   144,
+   36
+  ]
+ }
+}
