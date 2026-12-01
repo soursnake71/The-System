@@ -3,17 +3,28 @@
 (async () => {
 const $ = (id) => document.getElementById(id);
 const [layout, presetFile] = await Promise.all([fetch('layout.json').then(r => r.json()), fetch('presets.json').then(r => r.json())]);
-const ORDER = presetFile.order, PRESETS = presetFile.presets;
-const P = Object.fromEntries(ORDER.map((k, i) => [k, i]));          // param name -> engine id
+const ORDER = presetFile.order, PRESETS = presetFile.presets;      // the synth's parameters and its 100 presets
+const FX = presetFile.fx;                                          // the effects rack: its parameters and presets
+const NAMES = ORDER.concat(FX.order);                              // every engine parameter, in engine order
+const P = Object.fromEntries(NAMES.map((k, i) => [k, i]));          // param name -> engine id
 const face = new Image(); face.src = 'faceplate.png'; await face.decode();
 await document.fonts.load('20px Michroma').catch(() => {});
 
 // ---------- state ----------
 const STORE = 't2k-state';
-let params = PRESETS[0].params ? ORDER.map(k => PRESETS[0].params[k]) : [];
-let presetIndex = 0;
-try { const s = JSON.parse(localStorage.getItem(STORE)); if (s && s.params && s.params.length === ORDER.length) { params = s.params; presetIndex = s.preset || 0; } } catch (e) {}
-const save = () => { try { localStorage.setItem(STORE, JSON.stringify({ params, preset: presetIndex })); } catch (e) {} };
+const FX_DEFAULTS = FX.order.map(k => FX.defaults[k]);
+let params = ORDER.map(k => PRESETS[0].params[k]).concat(FX_DEFAULTS);
+let presetIndex = 0, randomSound = false;
+const fxPreset = { rev: 0, dly: 0 };
+try {
+  const s = JSON.parse(localStorage.getItem(STORE));
+  if (s && s.params && (s.params.length === ORDER.length || s.params.length === NAMES.length)) {
+    params = s.params.length === NAMES.length ? s.params : s.params.concat(FX_DEFAULTS);   // saved before the rack existed
+    presetIndex = s.preset || 0; randomSound = !!s.random;
+    if (s.fx) { fxPreset.rev = s.fx.rev || 0; fxPreset.dly = s.fx.dly || 0; }
+  }
+} catch (e) {}
+const save = () => { try { localStorage.setItem(STORE, JSON.stringify({ params, preset: presetIndex, random: randomSound, fx: fxPreset })); } catch (e) {} };
 let meter = { level: 0, gate: 0, activity: 0 }, midiFlash = 0;
 
 // ---------- audio ----------
@@ -30,9 +41,24 @@ async function startAudio() {
   if (ctx.state !== 'running') await ctx.resume();
 }
 const setParam = (name, v) => { const i = P[name]; params[i] = Math.max(0, Math.min(1, v)); send({ param: [i, params[i]] }); save(); };
+// a synth preset sets the synth only: the effects rack stays as it is
 function loadPreset(i) {
-  presetIndex = (i + PRESETS.length) % PRESETS.length;
-  params = ORDER.map(k => PRESETS[presetIndex].params[k]);
+  presetIndex = (i + PRESETS.length) % PRESETS.length; randomSound = false;
+  ORDER.forEach((k, j) => { params[j] = PRESETS[presetIndex].params[k]; });
+  send({ params }); save(); showPreset(); draw();
+}
+// RANDOM: a new playable sound on the VARIABLE sliders (volume, tune and octave stay where they are)
+function randomize() {
+  const r = Math.random, rng = (a, b) => a + (b - a) * r(), pick = (a) => a[Math.floor(r() * a.length)];
+  const v = { mode: 0, beat: rng(0.5, 7), mix: rng(2, 8), oscb: pick([0, 0, 0, 0, 12, -12, 7, -5, 5]),
+    cutoff: rng(2.2, 6), emphasis: r() < 0.2 ? rng(5, 8) : rng(0.5, 5), filter: rng(4, 6),
+    glideon: r() < 0.2 ? 1 : 0, glide: rng(2, 5), decayon: r() < 0.85 ? 1 : 0 };
+  const kind = pick(['pluck', 'pluck', 'mid', 'mid', 'swell']);
+  if (kind === 'pluck') Object.assign(v, { attack: rng(0, 0.3), sustain: rng(3, 8), decay: rng(2, 5.5), cattack: rng(0, 0.3), cdecay: rng(1.8, 4.5), camount: rng(4, 8.5) });
+  else if (kind === 'mid') Object.assign(v, { attack: rng(0.2, 1.5), sustain: rng(7, 10), decay: rng(3.5, 7), cattack: rng(0.2, 2), cdecay: rng(3, 7), camount: rng(3, 7) });
+  else Object.assign(v, { attack: rng(2, 5.5), sustain: rng(9, 10), decay: rng(5.5, 9), cattack: rng(2, 6), cdecay: rng(5, 9), camount: rng(2, 6) });
+  for (const [k, x] of Object.entries(v)) params[P[k]] = k === 'oscb' ? (x + 12) / 24 : k === 'mode' || k.endsWith('on') ? x : x / 10;
+  randomSound = true;
   send({ params }); save(); showPreset(); draw();
 }
 const noteOn = (n, v = 100) => send({ on: [n, v] });
@@ -123,6 +149,7 @@ function roundRect(x, y, w, h, r) { g.beginPath(); g.roundRect ? g.roundRect(x, 
 
 function draw() {
   g.setTransform(scale, 0, 0, scale, 0, 0);
+  if (page === 'rack') { drawRack(); return; }
   g.drawImage(face, 0, 0, W, H);
   for (const [name, k] of Object.entries(layout.knobs)) drawKnob(k, params[P[name]]);
   const variable = mode() === 0;
@@ -136,6 +163,114 @@ function draw() {
   drawLed(layout.leds.pitchcv, Math.min(1, meter.activity * 2));
   drawLed(layout.leds.filtercv, Math.min(1, meter.level * 2.2), [255, 170, 40]);
 }
+// ---------- the effects rack: REV 7 and TC DELAY, on a page of their own (FX button) ----------
+let page = 'panel';
+const UNIT_W = 730, UNIT_H = 440, UNIT_Y = 18;
+const UNITS = [
+  { key: 'rev', x: 12, title: 'REV 7', sub: 'DIGITAL REVERBERATOR', on: 'revon', presets: FX.reverb,
+    knobs: [['revtype', 'TYPE'], ['revtime', 'TIME'], ['revpre', 'PRE-DELAY'], ['revhf', 'HF DAMP'], ['revmix', 'MIX']],
+    face: ['#30343a', '#1c1f23'], screen: '#04130d', ink: [90, 255, 175] },
+  { key: 'dly', x: 758, title: 'TC DELAY', sub: 'DYNAMIC DIGITAL DELAY', on: 'dlyon', presets: FX.delay, extra: ['dlypp', 'PING-PONG'],
+    knobs: [['dlytime', 'TIME'], ['dlyfdbk', 'FEEDBACK'], ['dlymod', 'MOD'], ['dlyduck', 'DUCK'], ['dlymix', 'MIX']],
+    face: ['#191919', '#0b0b0b'], screen: '#170404', ink: [255, 64, 48] },
+];
+const UNIT_ORDER = { rev: FX.order.filter(k => k.startsWith('rev')), dly: FX.order.filter(k => k.startsWith('dly')) };
+// where everything sits on a unit (the plugin's editor uses the same numbers)
+const geo = (u) => {
+  const x = u.x, y = UNIT_Y;
+  return { onBtn: [x + UNIT_W - 82, y + 62], display: [x + 40, y + 122, UNIT_W - 80, 84],
+    prev: [x + 40, y + 228, 84, 54], next: [x + 134, y + 228, 84, 54], extra: [x + UNIT_W - 230, y + 228, 190, 54],
+    knob: (i) => [x + 95 + i * 135, y + 352], r: 40 };
+};
+const readout = { rev: { until: 0, text: '' }, dly: { until: 0, text: '' } };
+const revShort = () => Math.round(params[P.revtype] * 6) >= 4;
+// a knob's value as the display shows it (the same curves as taurus_fx.h)
+function fxText(name, v) {
+  switch (name) {
+    case 'revtype': return FX.revTypes[Math.round(v * 6)];
+    case 'revtime': return revShort() ? Math.round(60 * 2 ** (v * 3.3219)) + ' MS' : (0.3 * 2 ** (v * 5.0589)).toFixed(1) + ' S';
+    case 'revpre': return Math.round(v * 200) + ' MS';
+    case 'revhf': return (16 * 2 ** (-v * 3.415)).toFixed(1) + ' KHZ';
+    case 'dlytime': { const ms = 10 * 2 ** (v * 7.6439); return ms < 1000 ? Math.round(ms) + ' MS' : (ms / 1000).toFixed(2) + ' S'; }
+    default: return Math.round(v * 100) + '%';
+  }
+}
+const fxEdited = (u) => { const p = u.presets[fxPreset[u.key]].params; return UNIT_ORDER[u.key].some(k => k !== u.on && Math.abs(p[k] - params[P[k]]) > 0.002); };
+function applyFx(u, i) {
+  fxPreset[u.key] = (i + u.presets.length) % u.presets.length;
+  const p = u.presets[fxPreset[u.key]].params;
+  for (const k of UNIT_ORDER[u.key]) setParam(k, p[k]);
+  draw();
+}
+function drawRack() {
+  g.fillStyle = '#070708'; g.fillRect(0, 0, W, H);
+  for (const x of [4, W - 4]) { g.fillStyle = '#1d1d1f'; g.fillRect(x - 4, 0, 8, H); }
+  for (const u of UNITS) drawUnit(u);
+}
+function drawUnit(u) {
+  const q = geo(u), x = u.x, y = UNIT_Y, on = params[P[u.on]] > 0.5, ink = u.ink;
+  const grd = g.createLinearGradient(0, y, 0, y + UNIT_H); grd.addColorStop(0, u.face[0]); grd.addColorStop(1, u.face[1]);
+  g.fillStyle = grd; roundRect(x, y, UNIT_W, UNIT_H, 8); g.fill();
+  g.strokeStyle = 'rgba(255,255,255,0.12)'; g.lineWidth = 1.5; g.stroke();
+  for (const [sx, sy] of [[x + 18, y + 18], [x + UNIT_W - 18, y + 18], [x + 18, y + UNIT_H - 18], [x + UNIT_W - 18, y + UNIT_H - 18]]) {
+    g.fillStyle = '#6d6d70'; g.beginPath(); g.arc(sx, sy, 6, 0, Math.PI * 2); g.fill();
+    g.strokeStyle = '#2a2a2c'; g.lineWidth = 1.5; g.beginPath(); g.moveTo(sx - 4, sy); g.lineTo(sx + 4, sy); g.stroke();
+  }
+  g.textBaseline = 'alphabetic'; g.textAlign = 'left';
+  g.fillStyle = '#ececec'; g.font = '38px Michroma, sans-serif'; g.fillText(u.title, x + 40, y + 72);
+  g.fillStyle = `rgb(${ink})`; g.fillRect(x + 40, y + 84, 56, 3);
+  g.fillStyle = '#9a9a9e'; g.font = '12px Michroma, sans-serif'; g.fillText(u.sub, x + 106, y + 90);
+  // ON switch with its LED
+  const [bx, by] = q.onBtn;
+  g.fillStyle = '#2a2a2d'; roundRect(bx - 28, by - 26, 56, 52, 5); g.fill(); g.strokeStyle = '#4a4a4e'; g.lineWidth = 1.2; g.stroke();
+  drawLed([bx, by], on ? 1 : 0, ink);
+  g.fillStyle = '#9a9a9e'; g.font = '11px Michroma, sans-serif'; g.textAlign = 'center'; g.fillText(on ? 'ON' : 'BYPASS', bx, by + 44);
+  // the display: preset number and name, and the type / time, or the knob being turned
+  const [dx, dy, dw, dh] = q.display;
+  g.fillStyle = u.screen; roundRect(dx, dy, dw, dh, 4); g.fill(); g.strokeStyle = '#000'; g.lineWidth = 2; g.stroke();
+  const glow = (a) => { g.shadowColor = `rgba(${ink},${0.7 * a})`; g.shadowBlur = 10; g.fillStyle = `rgba(${ink},${a})`; };
+  const pr = u.presets[fxPreset[u.key]];
+  g.save(); glow(on ? 1 : 0.35); g.textAlign = 'left'; g.font = '27px Michroma, sans-serif';
+  g.fillText(String(fxPreset[u.key] + 1).padStart(2, '0') + ' ' + pr.name.toUpperCase() + (fxEdited(u) ? '*' : ''), dx + 18, dy + 54);
+  const ro = readout[u.key], live = performance.now() < ro.until;
+  const right = !on ? 'BYPASS' : live ? ro.text : u.key === 'rev' ? FX.revTypes[Math.round(params[P.revtype] * 6)] : fxText('dlytime', params[P.dlytime]) + (params[P.dlypp] > 0.5 ? ' P-P' : '');
+  g.textAlign = 'right'; g.font = (live ? 17 : 14) + 'px Michroma, sans-serif'; glow(on ? (live ? 1 : 0.7) : 0.35);
+  g.fillText(right, dx + dw - 16, dy + 52);
+  g.restore();
+  // preset buttons (and the delay's ping-pong switch)
+  const btn = (r, label, lit) => {
+    g.fillStyle = lit ? `rgba(${ink},0.28)` : '#26262a'; roundRect(r[0], r[1], r[2], r[3], 5); g.fill();
+    g.strokeStyle = lit ? `rgba(${ink},0.9)` : '#48484c'; g.lineWidth = 1.2; g.stroke();
+    g.fillStyle = '#dedede'; g.font = '15px Michroma, sans-serif'; g.textAlign = 'center'; g.fillText(label, r[0] + r[2] / 2, r[1] + r[3] / 2 + 6);
+  };
+  btn(q.prev, '<', false); btn(q.next, '>', false);
+  g.fillStyle = '#7a7a7e'; g.font = '11px Michroma, sans-serif'; g.textAlign = 'left'; g.fillText('PRESET', x + 232, y + 261);
+  if (u.extra) btn(q.extra, u.extra[1], params[P[u.extra[0]]] > 0.5);
+  u.knobs.forEach(([name, label], i) => {
+    const [kx, ky] = q.knob(i);
+    drawKnob({ pos: [kx, ky], r: q.r }, params[P[name]]);
+    g.fillStyle = '#b8b8bc'; g.font = '13px Michroma, sans-serif'; g.textAlign = 'center'; g.fillText(label, kx, ky + 66);
+  });
+}
+function rackHit(x, y) {
+  const inR = (r) => x >= r[0] && x <= r[0] + r[2] && y >= r[1] && y <= r[1] + r[3];
+  for (const u of UNITS) {
+    const q = geo(u);
+    for (let i = 0; i < u.knobs.length; i++) { const [kx, ky] = q.knob(i); if (Math.hypot(x - kx, y - ky) < q.r * 1.3) return { kind: 'knob', name: u.knobs[i][0], label: u.knobs[i][1], u }; }
+    if (Math.abs(x - q.onBtn[0]) < 40 && Math.abs(y - q.onBtn[1]) < 40) return { kind: 'button', name: u.on, u };
+    if (u.extra && inR(q.extra)) return { kind: 'button', name: u.extra[0], u };
+    if (inR(q.prev)) return { kind: 'fxstep', d: -1, u };
+    if (inR(q.next)) return { kind: 'fxstep', d: 1, u };
+    if (inR(q.display)) return { kind: 'fxlist', u };
+  }
+  return null;
+}
+function setFx(h, v) {
+  if (h.name === 'revtype') v = Math.round(Math.max(0, Math.min(1, v)) * 6) / 6;   // a stepped switch
+  setParam(h.name, v);
+  readout[h.u.key] = { until: performance.now() + 1500, text: h.label + ' ' + fxText(h.name, params[P[h.name]]) };
+}
+
 function animate() {
   midiFlash *= 0.85;
   draw();
@@ -157,10 +292,15 @@ function hit(x, y) {
 }
 const drags = new Map();
 canvas.addEventListener('pointerdown', (e) => {
-  const [x, y] = toPanel(e), h = hit(x, y);
+  const [x, y] = toPanel(e), h = page === 'rack' ? rackHit(x, y) : hit(x, y);
   if (!h) return;
   e.preventDefault(); canvas.setPointerCapture(e.pointerId);
-  if (h.kind === 'button') {
+  if (h.u) {   // the rack
+    if (h.kind === 'knob') drags.set(e.pointerId, { ...h, y0: y, v0: params[P[h.name]] });
+    else if (h.kind === 'button') setParam(h.name, params[P[h.name]] > 0.5 ? 0 : 1);
+    else if (h.kind === 'fxstep') applyFx(h.u, fxPreset[h.u.key] + h.d);
+    else if (h.kind === 'fxlist') openFxMenu(h.u);
+  } else if (h.kind === 'button') {
     const modes = ['variable', 'taurus', 'tuba', 'bass'];
     if (modes.includes(h.name)) setParam('mode', modes.indexOf(h.name) / 3);
     else setParam(h.name, params[P[h.name]] > 0.5 ? 0 : 1);
@@ -177,20 +317,37 @@ canvas.addEventListener('pointermove', (e) => {
   const d = drags.get(e.pointerId); if (!d) return;
   const [, y] = toPanel(e);
   if (d.kind === 'slider') setParam(d.name, (d.s.bottom - y) / (d.s.bottom - d.s.top));
+  else if (d.u) setFx(d, d.v0 + (d.y0 - y) / 180);
   else setParam(d.name, d.v0 + (d.y0 - y) / 180);
   draw();
 });
 const endDrag = (e) => drags.delete(e.pointerId);
 canvas.addEventListener('pointerup', endDrag); canvas.addEventListener('pointercancel', endDrag);
 canvas.addEventListener('dblclick', (e) => {   // double-tap a knob or slider: back to its preset value
-  const [x, y] = toPanel(e), h = hit(x, y);
+  const [x, y] = toPanel(e);
+  if (page === 'rack') { const h = rackHit(x, y); if (h && h.kind === 'knob') { setFx(h, h.u.presets[fxPreset[h.u.key]].params[h.name]); draw(); } return; }
+  const h = hit(x, y);
   if (h && (h.kind === 'knob' || h.kind === 'slider')) { setParam(h.name, PRESETS[presetIndex].params[h.name]); draw(); }
 });
 
 // ---------- presets ----------
 function showPreset() {
   const p = PRESETS[presetIndex];
-  $('lcd').innerHTML = `${String(presetIndex + 1).padStart(3, '0')} ${p.name.toUpperCase()}<small>${p.category}</small>`;
+  $('lcd').innerHTML = randomSound ? '--- RANDOM SOUND<small>tap RANDOM again for another</small>'
+    : `${String(presetIndex + 1).padStart(3, '0')} ${p.name.toUpperCase()}<small>${p.category}</small>`;
+}
+$('rnd').onclick = randomize;
+$('fx').onclick = () => { page = page === 'rack' ? 'panel' : 'rack'; $('fx').textContent = page === 'rack' ? 'PANEL' : 'FX'; $('fx').classList.toggle('on', page === 'rack'); draw(); };
+function openFxMenu(u) {
+  const list = document.querySelector('#menu .list'); list.innerHTML = '';
+  const h = document.createElement('h3'); h.textContent = u.title + ' PRESETS'; list.appendChild(h);
+  u.presets.forEach((p, i) => {
+    const d = document.createElement('div'); d.className = 'item' + (i === fxPreset[u.key] ? ' cur' : '');
+    d.textContent = `${String(i + 1).padStart(2, '0')}  ${p.name}`;
+    d.onclick = () => { applyFx(u, i); $('menu').classList.remove('on'); };
+    list.appendChild(d);
+  });
+  $('menu').classList.add('on');
 }
 $('prev').onclick = () => loadPreset(presetIndex - 1);
 $('next').onclick = () => loadPreset(presetIndex + 1);
@@ -199,7 +356,7 @@ $('lcd').onclick = () => {
   let cat = '';
   PRESETS.forEach((p, i) => {
     if (p.category !== cat) { cat = p.category; const h = document.createElement('h3'); h.textContent = cat.toUpperCase(); list.appendChild(h); }
-    const d = document.createElement('div'); d.className = 'item' + (i === presetIndex ? ' cur' : '');
+    const d = document.createElement('div'); d.className = 'item' + (i === presetIndex && !randomSound ? ' cur' : '');
     d.textContent = `${String(i + 1).padStart(3, '0')}  ${p.name}`;
     d.onclick = () => { loadPreset(i); $('menu').classList.remove('on'); };
     list.appendChild(d);
@@ -289,5 +446,6 @@ addEventListener('resize', fit);
 fit();
 requestAnimationFrame(animate);
 $('go').onclick = async () => { $('start').remove(); await startAudio(); };
-window.T2K = { setParam, loadPreset, noteOn, noteOff, params: () => params, preset: () => presetIndex, meter: () => meter };
+window.T2K = { setParam, loadPreset, randomize, applyFx: (k, i) => applyFx(UNITS.find(u => u.key === k), i), noteOn, noteOff,
+  params: () => params, preset: () => presetIndex, meter: () => meter, page: () => page };
 })();

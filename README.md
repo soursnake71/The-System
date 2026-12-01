@@ -30,7 +30,7 @@ A vintage sampler in your phone or your DAW. Import any audio or video file, pic
 - VST3 (and AU on Mac, plus a standalone app): Omega Twelve (effect: live input through the sampler, and samples from MIDI) and Omega Twelve Instrument, in the `vst3-latest` release. The plugin's engine (`plugins/twelve/Twelve.h`) is a line-for-line port of `twelve/engine.js`; `twelve/tools/compare.mjs` checks they render the same samples.
 
 ## Taurus 2000 (`/taurus2000/`): Moog Taurus bass pedal circuit model
-Two beating sawtooth oscillators, the 24 dB transistor ladder filter, analog-style contours, low-note priority, glide, octave and decay switches, and the TAURUS / TUBA / BASS voices, on a faceplate made from a panel photo with every control working. 100 presets.
+Two beating sawtooth oscillators, the 24 dB transistor ladder filter, analog-style contours, low-note priority, glide, octave and decay switches, and the TAURUS / TUBA / BASS voices, on a faceplate made from a panel photo with every control working. 100 presets, a RANDOM sound button, and an effects rack: a REV 7 style reverb and a TC style delay, each with its own presets.
 - VST3 + standalone for Windows, macOS and Linux (JUCE), and an Android app (the same engine compiled to WebAssembly) with 13 on-screen pedals and USB/Bluetooth MIDI. All built by `.github/workflows/taurus2000.yml` into the `taurus2000-latest` release. Details in `taurus2000/README.md`.
 
 

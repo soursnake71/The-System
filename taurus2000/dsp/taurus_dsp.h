@@ -6,11 +6,13 @@
 // Signal path, as on the original:
 //   two sawtooth VCOs (B detuned by BEAT, with slow analog drift)
 //   -> mixer (B-MIX-A) -> 24 dB/oct transistor ladder VCF (cutoff, emphasis,
-//   contour amount/attack/decay) -> VCA (attack, sustain, decay) -> output.
+//   contour amount/attack/decay) -> VCA (attack, sustain, decay) -> output,
+// then the effects rack (taurus_fx.h): TC DELAY -> REV 7, in stereo.
 // Monophonic with low-note priority, glide, an octave switch and a decay (release) switch.
 #pragma once
 
 namespace t2k {
+// (the effects rack is included after the maths below)
 
 // ---------- freestanding maths ----------
 inline float fabsf_(float x) { return x < 0 ? -x : x; }
@@ -52,13 +54,24 @@ struct Rng {
   unsigned s = 0x9e3779b9u;
   float next() { s ^= s << 13; s ^= s >> 17; s ^= s << 5; return (float)(s & 0xffffff) / 16777216.f * 2.f - 1.f; }
 };
+}  // namespace t2k
+
+#include "taurus_fx.h"
+
+namespace t2k {
 
 // ---------- parameters (all 0..1 at the host / UI boundary) ----------
 enum Param {
   pVolume, pTune, pBeat, pGlide, pOctave, pMix, pOscB, pAttack, pSustain, pDecay,
   pCutoff, pEmphasis, pContourAmt, pContourAtk, pContourDec, pFilterKnob,
-  pGlideOn, pDecayOn, pOctaveOn, pMode, kNumParams
+  pGlideOn, pDecayOn, pOctaveOn, pMode,
+  // the effects rack (not part of the synth presets: it stays put when you change sounds)
+  pRevOn, pRevType, pRevTime, pRevPre, pRevHf, pRevMix,
+  pDlyOn, pDlyTime, pDlyFdbk, pDlyMod, pDlyDuck, pDlyMix, pDlyPingPong,
+  kNumParams
 };
+static const int kNumSynthParams = pRevOn;     // the parameters a synth preset sets
+static const int kNumRevParams = pDlyOn - pRevOn, kNumDlyParams = kNumParams - pDlyOn;
 // Panel modes: VARIABLE uses the sliders; TAURUS, TUBA and BASS are the fixed voices
 enum Mode { mVariable, mTaurus, mTuba, mBass };
 
@@ -71,6 +84,12 @@ static const ParamInfo kParams[kNumParams] = {
   {"camount", "Contour Amount", 0.5f, 0}, {"cattack", "Contour Attack", 0.05f, 0}, {"cdecay", "Contour Decay", 0.4f, 0},
   {"filter", "Filter", 0.5f, 0},       {"glideon", "Glide On", 0.f, 2},    {"decayon", "Decay On", 1.f, 2},
   {"octaveon", "Octave Up", 0.f, 2},   {"mode", "Preset Voice", 0.f, 4},
+  // defaults = REV 7 preset 1 (on) and TC DELAY preset 1 (off); see presets/make_presets.py
+  {"revon", "Reverb On", 1.f, 2},      {"revtype", "Reverb Type", 0.f, 7}, {"revtime", "Reverb Time", 0.593f, 0},
+  {"revpre", "Reverb Pre-Delay", 0.15f, 0}, {"revhf", "Reverb HF Damp", 0.35f, 0}, {"revmix", "Reverb Mix", 0.22f, 0},
+  {"dlyon", "Delay On", 0.f, 2},       {"dlytime", "Delay Time", 0.4525f, 0}, {"dlyfdbk", "Delay Feedback", 0.1f, 0},
+  {"dlymod", "Delay Mod", 0.f, 0},     {"dlyduck", "Delay Duck", 0.f, 0},  {"dlymix", "Delay Mix", 0.3f, 0},
+  {"dlypp", "Delay Ping-Pong", 0.f, 2},
 };
 
 // The three fixed voices of the original (in slider terms), plus VARIABLE = the sliders
@@ -141,6 +160,7 @@ class Synth {
   Synth() { for (int i = 0; i < kNumParams; i++) param[i] = kParams[i].def; }
   void init(float sampleRate) {
     sr = sampleRate; ampEnv.sr = filtEnv.sr = sr;
+    reverb.sr = delay.sr = sr; reverb.clear(); delay.clear(); revWasOn = dlyWasOn = false;
     for (auto& h : held) h = false;
     curNote = -1; pitch = targetPitch = 36.f;
   }
@@ -170,7 +190,9 @@ class Synth {
   float level() const { return meter; }
   float activity = 0;   // MIDI/trigger activity for the panel LED
 
-  void render(float* out, int n) {
+  // stereo out: the mono synth voice, then the effects rack
+  void render(float* outL, float* outR, int n) {
+    float* out = outL;
     // the voice in use: the sliders, or one of the three fixed voices
     const int mode = (int)(param[pMode] * 3.f + 0.5f);
     const float* P = param;
@@ -224,6 +246,23 @@ class Synth {
       out[i] = y;
       const float a = fabsf_(y); if (a > peak) peak = a;
     }
+    for (int i = 0; i < n; i++) outR[i] = outL[i];
+    // the rack: a unit switched off passes the dry sound; switched back on, it starts clean
+    const bool dlyOn = param[pDlyOn] > 0.5f, revOn = param[pRevOn] > 0.5f;
+    if (dlyOn) {
+      if (!dlyWasOn) delay.clear();
+      delay.process(outL, outR, n, param[pDlyTime], param[pDlyFdbk], param[pDlyMod], param[pDlyDuck], param[pDlyMix], param[pDlyPingPong] > 0.5f);
+    }
+    if (revOn) {
+      if (!revWasOn) reverb.clear();
+      reverb.process(outL, outR, n, (int)(param[pRevType] * 6.f + 0.5f), param[pRevTime], param[pRevPre], param[pRevHf], param[pRevMix]);
+    }
+    dlyWasOn = dlyOn; revWasOn = revOn;
+    for (int i = 0; i < n; i++) {   // the rack's output: never let feedback run away past full scale
+      outL[i] = clampf(outL[i], -1.2f, 1.2f); outR[i] = clampf(outR[i], -1.2f, 1.2f);
+      const float a = fabsf_(outL[i]) > fabsf_(outR[i]) ? fabsf_(outL[i]) : fabsf_(outR[i]);
+      if (a > peak) peak = a;
+    }
     meter = peak > meter ? peak : meter * 0.9f;
     activity *= 0.85f;
     if (!gate() && ampEnv.stage == Envelope::Idle) ladder.s[0] *= 0.99f;
@@ -238,6 +277,9 @@ class Synth {
   Ladder ladder;
   Envelope ampEnv, filtEnv;
   Rng rng;
+  Delay delay;
+  Reverb reverb;
+  bool revWasOn = false, dlyWasOn = false;
   bool glideOn() const { return param[pGlideOn] > 0.5f; }
   int lowest() const { for (int i = 0; i < 128; i++) if (held[i]) return i; return -1; }
   // lo..hi on an exponential taper (how the panel's time sliders feel)

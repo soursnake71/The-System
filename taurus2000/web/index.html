@@ -14,6 +14,7 @@ html, body { margin: 0; height: 100%; background: var(--bg); color: #ddd; font-f
 #bar { display: flex; align-items: center; gap: 8px; padding: 6px 10px; background: linear-gradient(#1b1b1d, #121213); border-top: 1px solid #333; border-bottom: 1px solid #000; flex: 0 0 auto; }
 #bar button { font: 12px Michroma, sans-serif; color: #ddd; background: #262628; border: 1px solid #444; border-radius: 4px; padding: 8px 12px; }
 #bar button:active { background: #3a3a3c; }
+#bar button.on { color: #111; background: var(--amber); border-color: var(--amber); }
 #lcd { flex: 1; min-width: 0; background: var(--lcd); border: 1px solid #000; box-shadow: inset 0 0 8px #000; border-radius: 3px; padding: 6px 10px; color: var(--amber); text-shadow: 0 0 6px rgba(255,160,60,.6); font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; }
 #lcd small { color: #a86a2a; margin-left: 8px; font-size: 10px; }
 #midi { font-size: 10px; color: #888; white-space: nowrap; }
@@ -43,6 +44,8 @@ html, body { margin: 0; height: 100%; background: var(--bg); color: #ddd; font-f
     <button id="prev">◀</button>
     <div id="lcd">—</div>
     <button id="next">▶</button>
+    <button id="rnd">RANDOM</button>
+    <button id="fx">FX</button>
     <span id="midi">MIDI —</span>
   </div>
   <div id="pedals"></div>

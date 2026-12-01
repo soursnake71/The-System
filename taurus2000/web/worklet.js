@@ -32,8 +32,8 @@ class Taurus2000 extends AudioWorkletProcessor {
     if (!this.e || !out.length) return true;
     const n = out[0].length;
     const ptr = this.e.render(n);
-    const buf = new Float32Array(this.e.memory.buffer, ptr, n);
-    for (const ch of out) ch.set(buf);
+    out[0].set(new Float32Array(this.e.memory.buffer, ptr, n));
+    if (out.length > 1) out[1].set(new Float32Array(this.e.memory.buffer, ptr + 4096, n));   // right channel
     if (++this.tick % 12 === 0) this.port.postMessage({ level: this.e.level(), gate: this.e.gate(), activity: this.e.activity() });
     return true;
   }

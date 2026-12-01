@@ -2622,5 +2622,394 @@
     "mode": 0.0
    }
   }
- ]
+ ],
+ "fx": {
+  "order": [
+   "revon",
+   "revtype",
+   "revtime",
+   "revpre",
+   "revhf",
+   "revmix",
+   "dlyon",
+   "dlytime",
+   "dlyfdbk",
+   "dlymod",
+   "dlyduck",
+   "dlymix",
+   "dlypp"
+  ],
+  "revTypes": [
+   "HALL",
+   "ROOM",
+   "VOCAL",
+   "PLATE",
+   "EARLY REF",
+   "GATE",
+   "REVERSE"
+  ],
+  "defaults": {
+   "revon": 1.0,
+   "revtype": 0.0,
+   "revtime": 0.593,
+   "revpre": 0.15,
+   "revhf": 0.35,
+   "revmix": 0.22,
+   "dlyon": 0.0,
+   "dlytime": 0.4525,
+   "dlyfdbk": 0.1,
+   "dlymod": 0.0,
+   "dlyduck": 0.0,
+   "dlymix": 0.3,
+   "dlypp": 0.0
+  },
+  "reverb": [
+   {
+    "name": "Hall 1",
+    "params": {
+     "revon": 1,
+     "revtype": 0,
+     "revtime": 0.593,
+     "revpre": 0.15,
+     "revhf": 0.35,
+     "revmix": 0.22
+    }
+   },
+   {
+    "name": "Hall 2 Large",
+    "params": {
+     "revon": 1,
+     "revtype": 0,
+     "revtime": 0.7723,
+     "revpre": 0.225,
+     "revhf": 0.45,
+     "revmix": 0.28
+    }
+   },
+   {
+    "name": "Cathedral",
+    "params": {
+     "revon": 1,
+     "revtype": 0,
+     "revtime": 0.97,
+     "revpre": 0.3,
+     "revhf": 0.5,
+     "revmix": 0.34
+    }
+   },
+   {
+    "name": "Stadium",
+    "params": {
+     "revon": 1,
+     "revtype": 0,
+     "revtime": 0.8543,
+     "revpre": 0.45,
+     "revhf": 0.4,
+     "revmix": 0.3
+    }
+   },
+   {
+    "name": "Room 1 Small",
+    "params": {
+     "revon": 1,
+     "revtype": 0.1667,
+     "revtime": 0.2416,
+     "revpre": 0.025,
+     "revhf": 0.3,
+     "revmix": 0.22
+    }
+   },
+   {
+    "name": "Room 2 Live",
+    "params": {
+     "revon": 1,
+     "revtype": 0.1667,
+     "revtime": 0.4182,
+     "revpre": 0.06,
+     "revhf": 0.25,
+     "revmix": 0.25
+    }
+   },
+   {
+    "name": "Vocal 1",
+    "params": {
+     "revon": 1,
+     "revtype": 0.3333,
+     "revtime": 0.511,
+     "revpre": 0.1,
+     "revhf": 0.2,
+     "revmix": 0.22
+    }
+   },
+   {
+    "name": "Vocal 2 Long",
+    "params": {
+     "revon": 1,
+     "revtype": 0.3333,
+     "revtime": 0.6567,
+     "revpre": 0.175,
+     "revhf": 0.25,
+     "revmix": 0.25
+    }
+   },
+   {
+    "name": "Plate 1 Bright",
+    "params": {
+     "revon": 1,
+     "revtype": 0.5,
+     "revtime": 0.541,
+     "revpre": 0,
+     "revhf": 0.1,
+     "revmix": 0.24
+    }
+   },
+   {
+    "name": "Plate 2 Dark",
+    "params": {
+     "revon": 1,
+     "revtype": 0.5,
+     "revtime": 0.6751,
+     "revpre": 0.05,
+     "revhf": 0.6,
+     "revmix": 0.26
+    }
+   },
+   {
+    "name": "Plate 3 Short",
+    "params": {
+     "revon": 1,
+     "revtype": 0.5,
+     "revtime": 0.3433,
+     "revpre": 0.025,
+     "revhf": 0.2,
+     "revmix": 0.2
+    }
+   },
+   {
+    "name": "Early Ref 1",
+    "params": {
+     "revon": 1,
+     "revtype": 0.6667,
+     "revtime": 0.301,
+     "revpre": 0,
+     "revhf": 0.3,
+     "revmix": 0.25
+    }
+   },
+   {
+    "name": "Early Ref 2 Wide",
+    "params": {
+     "revon": 1,
+     "revtype": 0.6667,
+     "revtime": 0.699,
+     "revpre": 0.05,
+     "revhf": 0.35,
+     "revmix": 0.28
+    }
+   },
+   {
+    "name": "Gate Rev",
+    "params": {
+     "revon": 1,
+     "revtype": 0.8333,
+     "revtime": 0.669,
+     "revpre": 0,
+     "revhf": 0.25,
+     "revmix": 0.3
+    }
+   },
+   {
+    "name": "Gate Long",
+    "params": {
+     "revon": 1,
+     "revtype": 0.8333,
+     "revtime": 0.8751,
+     "revpre": 0.025,
+     "revhf": 0.3,
+     "revmix": 0.3
+    }
+   },
+   {
+    "name": "Reverse Gate",
+    "params": {
+     "revon": 1,
+     "revtype": 1,
+     "revtime": 0.8016,
+     "revpre": 0,
+     "revhf": 0.3,
+     "revmix": 0.32
+    }
+   }
+  ],
+  "delay": [
+   {
+    "name": "Slapback",
+    "params": {
+     "dlyon": 1,
+     "dlytime": 0.4526,
+     "dlyfdbk": 0.1,
+     "dlymod": 0,
+     "dlyduck": 0,
+     "dlymix": 0.3,
+     "dlypp": 0
+    }
+   },
+   {
+    "name": "Doubling",
+    "params": {
+     "dlyon": 1,
+     "dlytime": 0.2364,
+     "dlyfdbk": 0,
+     "dlymod": 0.25,
+     "dlyduck": 0,
+     "dlymix": 0.35,
+     "dlypp": 0
+    }
+   },
+   {
+    "name": "Quarter @120",
+    "params": {
+     "dlyon": 1,
+     "dlytime": 0.7383,
+     "dlyfdbk": 0.35,
+     "dlymod": 0,
+     "dlyduck": 0,
+     "dlymix": 0.28,
+     "dlypp": 0
+    }
+   },
+   {
+    "name": "Dotted Eighth @120",
+    "params": {
+     "dlyon": 1,
+     "dlytime": 0.6841,
+     "dlyfdbk": 0.4,
+     "dlymod": 0,
+     "dlyduck": 0,
+     "dlymix": 0.3,
+     "dlypp": 0
+    }
+   },
+   {
+    "name": "Triplet @120",
+    "params": {
+     "dlyon": 1,
+     "dlytime": 0.6616,
+     "dlyfdbk": 0.4,
+     "dlymod": 0,
+     "dlyduck": 0,
+     "dlymix": 0.28,
+     "dlypp": 0
+    }
+   },
+   {
+    "name": "Eighth Ping-Pong",
+    "params": {
+     "dlyon": 1,
+     "dlytime": 0.6075,
+     "dlyfdbk": 0.45,
+     "dlymod": 0,
+     "dlyduck": 0,
+     "dlymix": 0.32,
+     "dlypp": 1
+    }
+   },
+   {
+    "name": "Wide Ping-Pong",
+    "params": {
+     "dlyon": 1,
+     "dlytime": 0.7099,
+     "dlyfdbk": 0.5,
+     "dlymod": 0,
+     "dlyduck": 0,
+     "dlymix": 0.32,
+     "dlypp": 1
+    }
+   },
+   {
+    "name": "Ducked Echo",
+    "params": {
+     "dlyon": 1,
+     "dlytime": 0.7185,
+     "dlyfdbk": 0.45,
+     "dlymod": 0,
+     "dlyduck": 0.8,
+     "dlymix": 0.42,
+     "dlypp": 0
+    }
+   },
+   {
+    "name": "Ambient Wash",
+    "params": {
+     "dlyon": 1,
+     "dlytime": 0.8019,
+     "dlyfdbk": 0.65,
+     "dlymod": 0.3,
+     "dlyduck": 0.4,
+     "dlymix": 0.36,
+     "dlypp": 0
+    }
+   },
+   {
+    "name": "Long Echo",
+    "params": {
+     "dlyon": 1,
+     "dlytime": 0.8692,
+     "dlyfdbk": 0.5,
+     "dlymod": 0,
+     "dlyduck": 0,
+     "dlymix": 0.3,
+     "dlypp": 0
+    }
+   },
+   {
+    "name": "Space Station",
+    "params": {
+     "dlyon": 1,
+     "dlytime": 0.9457,
+     "dlyfdbk": 0.6,
+     "dlymod": 0.4,
+     "dlyduck": 0,
+     "dlymix": 0.32,
+     "dlypp": 1
+    }
+   },
+   {
+    "name": "Chorus Delay",
+    "params": {
+     "dlyon": 1,
+     "dlytime": 0.1488,
+     "dlyfdbk": 0.15,
+     "dlymod": 0.6,
+     "dlyduck": 0,
+     "dlymix": 0.45,
+     "dlypp": 0
+    }
+   },
+   {
+    "name": "Flanged Repeats",
+    "params": {
+     "dlyon": 1,
+     "dlytime": 0,
+     "dlyfdbk": 0.7,
+     "dlymod": 0.5,
+     "dlyduck": 0,
+     "dlymix": 0.5,
+     "dlypp": 0
+    }
+   },
+   {
+    "name": "Infinite Hold",
+    "params": {
+     "dlyon": 1,
+     "dlytime": 0.7728,
+     "dlyfdbk": 1,
+     "dlymod": 0,
+     "dlyduck": 0,
+     "dlymix": 0.35,
+     "dlypp": 0
+    }
+   }
+  ]
+ }
 }
