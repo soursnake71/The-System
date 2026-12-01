@@ -795,7 +795,7 @@ function drawPedals() {
     const on = lit.has(r.note);
     const grd = pg.createLinearGradient(0, r.y, 0, r.y + r.h);
     if (r.sharp) { grd.addColorStop(0, on ? '#5a3a20' : '#2a1a10'); grd.addColorStop(1, on ? '#3a2410' : '#0e0805'); }
-    else { grd.addColorStop(0, on ? '#f0c890' : '#d9a86a'); grd.addColorStop(0.85, on ? '#c89050' : '#a8743c'); grd.addColorStop(1, '#6a4320'); }
+    else { grd.addColorStop(0, on ? '#e4e4e4' : '#ffffff'); grd.addColorStop(0.85, on ? '#cdcdcd' : '#ececec'); grd.addColorStop(1, on ? '#9a9a9a' : '#b8b8b8'); }   // white naturals
     pg.fillStyle = grd; pg.beginPath(); pg.roundRect ? pg.roundRect(r.x, r.y, r.w, r.h, 8) : pg.rect(r.x, r.y, r.w, r.h); pg.fill();
     pg.strokeStyle = '#000'; pg.lineWidth = 2; pg.stroke();
     if (on) { pg.fillStyle = 'rgba(255,180,80,0.25)'; pg.fill(); }
