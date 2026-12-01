@@ -10,7 +10,8 @@ android {
     versionName '24.0'
   }
   buildFeatures { buildConfig true }
-  // apps from one project: the full Omega System, Omega Vox (Prophet-5 + vocoder + talking machine) and Omega Twelve (12-bit sampler emulator)
+  // apps from one project: the full Omega System, Omega Vox (Prophet-5 + vocoder + talking machine), Omega Twelve (12-bit sampler emulator)
+  // and Omega Pro-One (Sequential Pro-One model)
   flavorDimensions 'app'
   productFlavors {
     omega {
@@ -30,6 +31,12 @@ android {
       manifestPlaceholders = [startUrl:'https://soursnake71.github.io/The-System/twelve/']
       buildConfigField 'String', 'START_URL', '"https://soursnake71.github.io/The-System/twelve/"'
     }
+    proone {
+      dimension 'app'
+      applicationId 'com.thesnakedevice.proone'
+      manifestPlaceholders = [startUrl:'https://soursnake71.github.io/The-System/proone/']
+      buildConfigField 'String', 'START_URL', '"https://soursnake71.github.io/The-System/proone/"'
+    }
   }
   signingConfigs {
     release {
@@ -45,6 +52,7 @@ android {
 dependencies {
   implementation 'com.google.androidbrowserhelper:androidbrowserhelper:2.5.0'
   twelveImplementation 'androidx.webkit:webkit:1.12.1'
+  prooneImplementation 'androidx.webkit:webkit:1.12.1'
 }
 
 // Omega Twelve carries the web app inside the APK: copy ../twelve (the app's files, not its tools) into its assets
@@ -55,3 +63,12 @@ tasks.register('copyTwelveWeb', Copy) {
 }
 android.sourceSets.twelve.assets.srcDirs += [twelveAssets]
 tasks.matching { it.name.startsWith('merge') && it.name.contains('Twelve') && it.name.endsWith('Assets') }.configureEach { dependsOn 'copyTwelveWeb' }
+
+// Omega Pro-One carries its web app inside the APK too: copy ../proone (not its tools) into its assets
+def prooneAssets = layout.buildDirectory.dir('prooneAssets')
+tasks.register('copyProOneWeb', Copy) {
+  from('../../proone') { exclude 'tools/**', '*.md', 'sw.js' }
+  into prooneAssets.map { it.dir('proone') }
+}
+android.sourceSets.proone.assets.srcDirs += [prooneAssets]
+tasks.matching { it.name.startsWith('merge') && it.name.contains('Proone') && it.name.endsWith('Assets') }.configureEach { dependsOn 'copyProOneWeb' }
