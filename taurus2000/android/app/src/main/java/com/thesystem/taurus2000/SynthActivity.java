@@ -43,6 +43,11 @@ public class SynthActivity extends Activity {
         .addPathHandler("/", new WebViewAssetLoader.AssetsPathHandler(this)).build();
     web = new WebView(this);
     web.setBackgroundColor(0xff0d0d0e);
+    // Holding a pedal or knob is a long-press to Android: without this the WebView buzzes
+    // (text-selection / context-menu haptics) every time a note is held.
+    web.setHapticFeedbackEnabled(false);
+    web.setLongClickable(false);
+    web.setOnLongClickListener(v -> true);
     WebSettings s = web.getSettings();
     s.setJavaScriptEnabled(true);
     s.setDomStorageEnabled(true);

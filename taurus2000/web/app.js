@@ -142,6 +142,9 @@ function animate() {
   requestAnimationFrame(animate);
 }
 
+// A held finger is a long-press: no context menu (and so no buzz from it) anywhere on the page.
+window.addEventListener('contextmenu', (e) => e.preventDefault());
+
 // ---------- touching the panel ----------
 const toPanel = (e) => { const r = canvas.getBoundingClientRect(); return [(e.clientX - r.left) / r.width * W, (e.clientY - r.top) / r.height * H]; };
 function hit(x, y) {
