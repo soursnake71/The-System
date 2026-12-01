@@ -1,4 +1,4 @@
-// MIDI for Omega Pro-One: Standard MIDI File reading and writing, and the ports (Web MIDI in Chrome, or the
+// MIDI for Pro One: Standard MIDI File reading and writing, and the ports (Web MIDI in Chrome, or the
 // AndroidMidi bridge inside the Android app, which has no Web MIDI).
 
 /* ---------------- Standard MIDI Files ---------------- */
@@ -57,7 +57,7 @@ export function notesToSteps(tr, ppq, {stepQ = .25, fromBar = 0, max = 64} = {})
 }
 const vlqBytes = v => { const a = [v & 127]; while ((v >>= 7)) a.unshift((v & 127) | 128); return a; };
 // events: [{t (ticks), d: [bytes]}] -> a format-0 file
-export function writeMidi(events, {ppq = 480, bpm = 120, name = 'Omega Pro-One'} = {}){
+export function writeMidi(events, {ppq = 480, bpm = 120, name = 'Pro One'} = {}){
   const ev = events.slice().sort((a, b) => a.t - b.t || (a.d[0] & 0xf0) - (b.d[0] & 0xf0));
   const us = Math.round(60e6 / bpm), nm = new TextEncoder().encode(name);
   const body = [0, 0xff, 0x03, ...vlqBytes(nm.length), ...nm, 0, 0xff, 0x51, 3, us >> 16 & 255, us >> 8 & 255, us & 255, 0, 0xff, 0x58, 4, 4, 2, 24, 8];

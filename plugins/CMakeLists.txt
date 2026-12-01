@@ -141,16 +141,16 @@ if(TARGET OmegaTwelve)
   set_target_properties(twelve_proc_test PROPERTIES EXCLUDE_FROM_ALL TRUE)
 endif()
 
-# Omega Pro-One: the Sequential Pro-One model (proone/ in the app) with its faceplate photo. Engine.h is a line-for-line
+# Pro One: the Sequential Pro-One model (proone/ in the app) with its faceplate photo. Engine.h is a line-for-line
 # port of proone/engine.js; proone_test + proone/tools/compare.mjs check they render the same samples.
 if(NOT OMEGA_ONLY OR "ProOne" IN_LIST OMEGA_ONLY)
-  juce_add_binary_data(OmegaProOneData SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/../proone/faceplate.jpg)
+  juce_add_binary_data(ProOneData SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/../proone/faceplate.jpg)
   set(fmts ${OMEGA_FORMATS} Standalone)
-  juce_add_plugin(OmegaProOne
-    PRODUCT_NAME "Omega Pro-One"
-    COMPANY_NAME "The Omega System"
-    BUNDLE_ID "com.thesnakedevice.omega.ProOne"
-    PLUGIN_MANUFACTURER_CODE Omga
+  juce_add_plugin(ProOne
+    PRODUCT_NAME "Pro One"
+    COMPANY_NAME "Pro One"
+    BUNDLE_ID "com.thesnakedevice.proone"
+    PLUGIN_MANUFACTURER_CODE Pro1
     PLUGIN_CODE Opro
     FORMATS ${fmts}
     IS_SYNTH TRUE
@@ -160,8 +160,8 @@ if(NOT OMEGA_ONLY OR "ProOne" IN_LIST OMEGA_ONLY)
     VST3_CATEGORIES Instrument Synth
     AU_MAIN_TYPE kAudioUnitType_MusicDevice
     COPY_PLUGIN_AFTER_BUILD FALSE)
-  target_sources(OmegaProOne PRIVATE proone/ProOnePlugin.cpp proone/ProOneEditor.cpp)
-  target_compile_definitions(OmegaProOne PUBLIC JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_VST3_CAN_REPLACE_VST2=0 JUCE_DISPLAY_SPLASH_SCREEN=0)
-  target_link_libraries(OmegaProOne PRIVATE OmegaProOneData juce::juce_audio_utils PUBLIC juce::juce_recommended_config_flags juce::juce_recommended_lto_flags juce::juce_recommended_warning_flags)
+  target_sources(ProOne PRIVATE proone/ProOnePlugin.cpp proone/ProOneEditor.cpp)
+  target_compile_definitions(ProOne PUBLIC JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_VST3_CAN_REPLACE_VST2=0 JUCE_DISPLAY_SPLASH_SCREEN=0)
+  target_link_libraries(ProOne PRIVATE ProOneData juce::juce_audio_utils PUBLIC juce::juce_recommended_config_flags juce::juce_recommended_lto_flags juce::juce_recommended_warning_flags)
 endif()
 add_executable(proone_test proone/test.cpp)

@@ -1,4 +1,4 @@
-/* Omega Pro-One: every parameter, in one table shared by the web app, the audio engine and the plugin
+/* Pro One: every parameter, in one table shared by the web app, the audio engine and the plugin
    (tools/gen.mjs writes plugins/proone/Params.inc from it, so the order here is the order everywhere).
    [id, label, default, min, max, steps, group, choices]
    steps 0 = continuous; otherwise an integer switch with that many positions (choices name them, top to bottom

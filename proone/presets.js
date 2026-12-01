@@ -1,4 +1,4 @@
-/* Omega Pro-One presets. Each is the default panel (params.js) with the changes listed; on/off switches take true / false
+/* Pro One presets. Each is the default panel (params.js) with the changes listed; on/off switches take true / false
    here (stored as 0 = on, the top position). Names marked (style) are sounds in the manner of well-known records and players,
    made from scratch on this model: they are not copies of anyone's patches or transcriptions of their parts.
    Each sound also comes with FX variants (bank B), and some carry a sequence (seq: two lists of steps,

@@ -1,4 +1,4 @@
-/* Omega Pro-One engine: a circuit-level model of the Sequential Circuits Pro-One (Model 101, 1981) with its sequencer and
+/* Pro One engine: a circuit-level model of the Sequential Circuits Pro-One (Model 101, 1981) with its sequencer and
    arpeggiator, a REV7-style reverb, a TC 2290-style delay and the FX mixer. Plain JavaScript with no browser APIs, so the
    same code runs in the AudioWorklet (worklet.js), in Node for tests (tools/render.mjs), and line for line in C++ in the
    plugin (plugins/proone/Engine.h; tools/compare.mjs checks the two render the same samples).

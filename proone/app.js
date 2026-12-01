@@ -1,4 +1,4 @@
-// Omega Pro-One: the app around the engine. The faceplate is the photograph (faceplate.jpg, 1600 x 1000); knobs,
+// Pro One: the app around the engine. The faceplate is the photograph (faceplate.jpg, 1600 x 1000); knobs,
 // switches, the gate LED, keys and wheels are drawn over it at the photo's own pixel positions, so they line up at any size.
 import { PARAMS, P, NP, defaults } from './params.js';
 import { PRESETS, INIT, parseSeq, seqText } from './presets.js';
@@ -201,7 +201,7 @@ $('#psave').onclick = () => {
   const name = prompt('Name for this preset', S.name.replace(/ · .*/, '') + ' (mine)'); if (!name) return;
   S.user.push({name, v: Array.from(S.p), seqs: S.seqs}); store.set('user', S.user); S.name = name; S.preset = -1; showName(); cat = 'User'; drawPresets(); toast('Saved');
 };
-$('#pexport').onclick = () => saveFile(new TextEncoder().encode(JSON.stringify({format: 'omega-pro-one', presets: S.user}, null, 1)), 'Pro-One user presets.json', 'application/json');
+$('#pexport').onclick = () => saveFile(new TextEncoder().encode(JSON.stringify({format: 'pro-one', presets: S.user}, null, 1)), 'Pro One user presets.json', 'application/json');
 $('#pimport').onclick = () => pickFile(async f => {
   try { const j = JSON.parse(await f.text()); const list = j.presets || j; if (!Array.isArray(list)) throw 0;
     S.user.push(...list.filter(u => u && u.name && Array.isArray(u.v))); store.set('user', S.user); cat = 'User'; drawPresets(); toast(`${list.length} presets imported`); }
@@ -309,7 +309,7 @@ $('#rec').onclick = () => {
   if (!r.ev.length){ toast('Nothing was played'); return; }
   const tpm = 480 * r.bpm / 60000, t0 = r.ev[0].t;
   const ev = r.ev.map(e => ({t: (e.t - t0) * tpm, d: e.d}));
-  saveFile(writeMidi(ev, {ppq: 480, bpm: r.bpm, name: 'Omega Pro-One take'}), `Pro-One take ${new Date().toISOString().slice(0, 16).replace(/[T:]/g, '-')}.mid`, 'audio/midi');
+  saveFile(writeMidi(ev, {ppq: 480, bpm: r.bpm, name: 'Pro One take'}), `Pro One take ${new Date().toISOString().slice(0, 16).replace(/[T:]/g, '-')}.mid`, 'audio/midi');
 };
 
 /* ---------------- files ---------------- */
@@ -337,7 +337,7 @@ function importTrack(){
 $('#midExport').onclick = () => {
   const s = S.seqs[S.slot]; if (!s.length){ toast('This sequence is empty'); return; }
   const ev = stepsToEvents(s, {ppq: 480, stepQ: [1, .5, .25, .125, 1 / 3, 1 / 6][S.p[P.clkDiv]], gate: S.p[P.gateLen], loops: Math.max(1, +$('#midLoops').value || 1)});
-  saveFile(writeMidi(ev, {ppq: 480, bpm: S.p[P.bpm], name: `Pro-One SEQ ${S.slot + 1}`}), `${S.name.replace(/[^\w -]+/g, '')} SEQ ${S.slot + 1}.mid`, 'audio/midi');
+  saveFile(writeMidi(ev, {ppq: 480, bpm: S.p[P.bpm], name: `Pro One SEQ ${S.slot + 1}`}), `${S.name.replace(/[^\w -]+/g, '')} SEQ ${S.slot + 1}.mid`, 'audio/midi');
 };
 
 /* ---------------- MIDI ---------------- */

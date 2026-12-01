@@ -458,7 +458,7 @@ juce::File ProOneEditor::writeSeqMidi(const juce::File& f) {
 }
 void ProOneEditor::exportMidi(bool drag) {
     if (proc.seq(grid.slot).empty()) { seqHint.setText("This sequence is empty.", juce::dontSendNotification); return; }
-    const juce::String nm = "Pro-One SEQ " + juce::String(grid.slot + 1) + ".mid";
+    const juce::String nm = "Pro One SEQ " + juce::String(grid.slot + 1) + ".mid";
     if (drag) {
         auto f = writeSeqMidi(juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile(nm));
         juce::DragAndDropContainer::performExternalDragDropOfFiles({f.getFullPathName()}, false, this);

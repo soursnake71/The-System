@@ -1,4 +1,4 @@
-// Headless check of Omega Pro-One: load the .vst3 like a DAW, play MIDI through it (notes, bend, mod wheel, program
+// Headless check of Pro One: load the .vst3 like a DAW, play MIDI through it (notes, bend, mod wheel, program
 // changes), run the sequencer on the host's transport, round-trip its state and save a picture of the window.
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <juce_audio_formats/juce_audio_formats.h>
@@ -11,7 +11,7 @@ struct Head : juce::AudioPlayHead {
     }
 };
 
-// usage: proone_host_test <Omega Pro-One.vst3> <outdir>
+// usage: proone_host_test <Pro One.vst3> <outdir>
 int main(int argc, char** argv) {
     juce::ScopedJuceInitialiser_GUI gui;
     if (argc < 3) return 2;

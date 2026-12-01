@@ -39,10 +39,10 @@ import java.util.Map;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
-/** Omega Pro-One with the web app bundled inside (assets/proone), so it works offline and needs no website.
+/** Pro One with the web app bundled inside (assets/proone), so it works offline and needs no website.
  *  Android's WebView has no Web MIDI or file downloads, so this activity supplies them natively:
  *  - AndroidMidi: USB / Bluetooth MIDI devices through android.media.midi, shaped like Web MIDI by openMidi() in midi.js,
- *  - AndroidProOne.save: MIDI files and preset banks go to Downloads/Omega Pro-One. */
+ *  - AndroidProOne.save: MIDI files and preset banks go to Downloads/Pro One. */
 public class ProOneActivity extends Activity {
   static final String HOME = "https://appassets.androidplatform.net/assets/proone/index.html";
   static final int PICK = 7;
@@ -120,12 +120,12 @@ public class ProOneActivity extends Activity {
           ContentValues v = new ContentValues();
           v.put(MediaStore.Downloads.DISPLAY_NAME, safe);
           v.put(MediaStore.Downloads.MIME_TYPE, mime);
-          v.put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/Omega Pro-One");
+          v.put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/Pro One");
           Uri u = getContentResolver().insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, v);
           try (OutputStream o = getContentResolver().openOutputStream(u)) { o.write(data); }
-          return "Download/Omega Pro-One/" + safe;
+          return "Download/Pro One/" + safe;
         }
-        File dir = new File(getExternalFilesDir(Environment.DIRECTORY_MUSIC), "Omega Pro-One");
+        File dir = new File(getExternalFilesDir(Environment.DIRECTORY_MUSIC), "Pro One");
         dir.mkdirs();
         File f = new File(dir, safe);
         try (FileOutputStream o = new FileOutputStream(f)) { o.write(data); }

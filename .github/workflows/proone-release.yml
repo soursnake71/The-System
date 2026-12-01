@@ -1,6 +1,6 @@
-# Omega Pro-One: the VST3 (plus AU on Mac, and the standalone app) for Windows, macOS and Linux, and the Android APK,
-# all attached to the "omega-pro-one" release. Runs on main and on work branches so builds can be tried before merging.
-name: Omega Pro-One release
+# Pro One: the VST3 (plus AU on Mac, and the standalone app) for Windows, macOS and Linux, and the Android APK,
+# all attached to the "pro-one" release. Runs on main and on work branches so builds can be tried before merging.
+name: Pro One release
 on:
   push:
     branches: [main, 'claude/**', 'ccr-**']
@@ -40,21 +40,21 @@ jobs:
         run: |
           cmake -S plugins/tools/hosttest -B hbuild -DCMAKE_BUILD_TYPE=Release -DJUCE_DIR="$PWD/build/_deps/juce-src"
           cmake --build hbuild --target proone_host_test --parallel 4
-          xvfb-run -a "$(find hbuild -name proone_host_test -type f | head -1)" "build/OmegaProOne_artefacts/Release/VST3/Omega Pro-One.vst3" "$RUNNER_TEMP"
+          xvfb-run -a "$(find hbuild -name proone_host_test -type f | head -1)" "build/ProOne_artefacts/Release/VST3/Pro One.vst3" "$RUNNER_TEMP"
       - name: Collect
         shell: bash
         run: |
           mkdir -p out
           find build -path '*Release/VST3/*.vst3' -prune -exec cp -R {} out/ \;
-          find build -path '*Release/Standalone/*' -prune \( -name 'Omega Pro-One' -o -name 'Omega Pro-One.exe' -o -name 'Omega Pro-One.app' \) -exec cp -R {} out/ \;
+          find build -path '*Release/Standalone/*' -prune \( -name 'Pro One' -o -name 'Pro One.exe' -o -name 'Pro One.app' \) -exec cp -R {} out/ \;
           if [ "$RUNNER_OS" = macOS ]; then
             find build -path '*Release/AU/*.component' -prune -exec cp -R {} out/ \;
             for b in out/*; do codesign --force --deep -s - "$b"; done
           fi
           ls -la out
-          cd out && 7z a -tzip "../Omega-Pro-One-${{ matrix.name }}.zip" . >/dev/null
+          cd out && 7z a -tzip "../Pro-One-${{ matrix.name }}.zip" . >/dev/null
       - uses: actions/upload-artifact@v4
-        with: {name: 'proone-${{ matrix.name }}', path: 'Omega-Pro-One-${{ matrix.name }}.zip', if-no-files-found: error}
+        with: {name: 'proone-${{ matrix.name }}', path: 'Pro-One-${{ matrix.name }}.zip', if-no-files-found: error}
   apk:
     runs-on: ubuntu-latest
     steps:
@@ -68,9 +68,9 @@ jobs:
           export ANDROID_HOME="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
           echo "sdk.dir=$ANDROID_HOME" > android/local.properties
           gradle -p android assembleProoneDebug --no-daemon
-          cp android/app/build/outputs/apk/proone/debug/app-proone-debug.apk omega-pro-one.apk
+          cp android/app/build/outputs/apk/proone/debug/app-proone-debug.apk pro-one.apk
       - uses: actions/upload-artifact@v4
-        with: {name: proone-Android, path: omega-pro-one.apk, if-no-files-found: error}
+        with: {name: proone-Android, path: pro-one.apk, if-no-files-found: error}
   publish:
     needs: [plugins, apk]
     # publish whatever built: a Mac runner that never starts shouldn't hold back the Windows, Linux and Android files
@@ -83,12 +83,12 @@ jobs:
         env: {GH_TOKEN: '${{ github.token }}', GH_REPO: '${{ github.repository }}'}
         run: |
           ls -la dl
-          notes="Omega Pro-One $VERSION (from ${GITHUB_REF_NAME}, ${GITHUB_SHA::7}).
+          notes="Pro One $VERSION (from ${GITHUB_REF_NAME}, ${GITHUB_SHA::7}).
 
-          - Android: open omega-pro-one.apk on the phone and allow installing from your browser or files app. Works offline; USB and Bluetooth MIDI keyboards work in the app.
-          - Windows: unzip Omega-Pro-One-Windows.zip and copy Omega Pro-One.vst3 into C:\\Program Files\\Common Files\\VST3. The standalone app is in the zip too.
-          - Mac: unzip Omega-Pro-One-Mac.zip; Omega Pro-One.vst3 goes in /Library/Audio/Plug-Ins/VST3 and Omega Pro-One.component in /Library/Audio/Plug-Ins/Components. If your DAW refuses them, run: xattr -cr /Library/Audio/Plug-Ins/VST3/Omega* /Library/Audio/Plug-Ins/Components/Omega*
-          - Linux: unzip Omega-Pro-One-Linux.zip and copy Omega Pro-One.vst3 into ~/.vst3."
-          gh release view omega-pro-one >/dev/null 2>&1 || gh release create omega-pro-one --title "Omega Pro-One (latest)" --notes "$notes" --target "$GITHUB_SHA"
-          gh release edit omega-pro-one --notes "$notes"
-          gh release upload omega-pro-one dl/* --clobber
+          - Android: open pro-one.apk on the phone and allow installing from your browser or files app. Works offline; USB and Bluetooth MIDI keyboards work in the app.
+          - Windows: unzip Pro-One-Windows.zip and copy Pro One.vst3 into C:\\Program Files\\Common Files\\VST3. The standalone app is in the zip too.
+          - Mac: unzip Pro-One-Mac.zip; Pro One.vst3 goes in /Library/Audio/Plug-Ins/VST3 and Pro One.component in /Library/Audio/Plug-Ins/Components. If your DAW refuses them, run: xattr -cr /Library/Audio/Plug-Ins/VST3/"Pro One.vst3" /Library/Audio/Plug-Ins/Components/"Pro One.component"
+          - Linux: unzip Pro-One-Linux.zip and copy Pro One.vst3 into ~/.vst3."
+          gh release view pro-one >/dev/null 2>&1 || gh release create pro-one --title "Pro One (latest)" --notes "$notes" --target "$GITHUB_SHA"
+          gh release edit pro-one --notes "$notes"
+          gh release upload pro-one dl/* --clobber

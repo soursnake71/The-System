@@ -1,4 +1,4 @@
-// Omega Pro-One as a plugin (VST3, AU on Mac, standalone): the same engine as the app (Engine.h), the faceplate photo,
+// Pro One as a plugin (VST3, AU on Mac, standalone): the same engine as the app (Engine.h), the faceplate photo,
 // 278 presets as programs, the sequencer and arpeggiator synced to the host, REV7 / TC 2290 FX and mixer, full MIDI,
 // MIDI files in and out.
 #pragma once

@@ -1,4 +1,4 @@
-// Omega Pro-One engine: a line-for-line C++ port of proone/engine.js (the circuit notes are there).
+// Pro One engine: a line-for-line C++ port of proone/engine.js (the circuit notes are there).
 // proone/tools/compare.mjs renders the same score with both and checks the samples match.
 #pragma once
 // switch values are exact small integers, compared with == as in engine.js
