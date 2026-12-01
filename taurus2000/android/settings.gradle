@@ -1,5 +1,0 @@
-// Google's mirror of Maven Central first: Maven Central itself rate-limits busy build machines
-pluginManagement { repositories { google(); maven { url 'https://maven-central.storage-download.googleapis.com/maven2/' }; mavenCentral(); gradlePluginPortal() } }
-dependencyResolutionManagement { repositories { google(); maven { url 'https://maven-central.storage-download.googleapis.com/maven2/' }; mavenCentral() } }
-rootProject.name = 'Taurus2000'
-include ':app'

@@ -43,11 +43,6 @@ Starpath's 1982 Supercharger adventure, reverse engineered from the original tap
 - Credits: three.js (MIT); ez-tree (MIT); textures, HDRIs and models from Poly Haven (CC0); locomotion clips from the three.js "Xbot" example (Mixamo); sound effects from Kenney's RPG Audio and Impact Sounds (CC0); music by RandomMind via OpenGameArt (CC0).
 - `dragonstomper/tools/` has the extractor, a small Supercharger emulator and a disassembler; `dragonstomper/REVERSE_ENGINEERING.md` has the notes. The ROM is not included: run `python3 dragonstomper/tools/extract.py <your dragonstomper.zip>` to rebuild `data.js`.
 
-## Taurus 2000 (`/taurus2000/`): Moog Taurus bass pedal circuit model
-Two beating sawtooth oscillators, the 24 dB transistor ladder filter, analog-style contours, low-note priority, glide, octave and decay switches, and the TAURUS / TUBA / BASS voices, on a faceplate made from a panel photo with every control working. 100 presets.
-- VST3 + standalone for Windows, macOS and Linux (JUCE), and an Android app (the same engine compiled to WebAssembly) with 13 on-screen pedals and USB/Bluetooth MIDI. All built by `.github/workflows/taurus2000.yml` into the `taurus2000-latest` release. Details in `taurus2000/README.md`.
-
-
 ## Using a USB-C interface
 Plug it in, open the Audio tab and tap Enable input. When Chrome asks, allow the microphone. Pick the interface under Setup, then Device if it isn't the default.
 
