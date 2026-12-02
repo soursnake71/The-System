@@ -10,6 +10,7 @@ const SMF = (() => {
     if (id !== 'MThd') throw new Error('Not a MIDI file');
     const hl = u32(), fmt = u16(), nt = u16(), div = u16(); p.i += hl - 6;
     if (div & 0x8000) throw new Error('SMPTE-timed MIDI files are not supported');
+    if (!div) throw new Error('Broken MIDI file (0 ticks per quarter)');
     const out = {ppq:div, format:fmt, tempos:[], sigs:[], tracks:[]};
     for (let t = 0; t < nt && p.i < d.length; t++){
       const tid = str(4), len = u32(), end = Math.min(d.length, p.i + len);
@@ -21,8 +22,8 @@ const SMF = (() => {
         if (st & 128) p.i++; else st = run;
         if (st === 0xFF){ const ty = d[p.i++], l = readVar(d, p), s0 = p.i;
           if (ty === 0x03 && !tr.name) tr.name = str(l);
-          else if (ty === 0x51 && l === 3) out.tempos.push({t:tick, bpm:60e6 / (d[s0] << 16 | d[s0 + 1] << 8 | d[s0 + 2])});
-          else if (ty === 0x58 && l >= 2) out.sigs.push({t:tick, n:d[s0], d:1 << d[s0 + 1]});
+          else if (ty === 0x51 && l === 3) { const us = d[s0] << 16 | d[s0 + 1] << 8 | d[s0 + 2]; if (us > 0) out.tempos.push({t:tick, bpm:60e6 / us}); }
+          else if (ty === 0x58 && l >= 2) { if (d[s0] > 0 && d[s0 + 1] <= 6) out.sigs.push({t:tick, n:d[s0], d:1 << d[s0 + 1]}); }
           p.i = s0 + l; continue; }
         if (st === 0xF0 || st === 0xF7){ p.i += readVar(d, p); continue; }
         run = st; const hi = st & 0xF0, ch = st & 15;
@@ -53,11 +54,11 @@ const SMF = (() => {
       for (const e of list){ bytes.push(...vlq(e.t - last), ...e.b); last = e.t; } bytes.push(0, 0xFF, 0x2F, 0); return bytes; };
     let out;
     if (o.format === 0){
-      const all = meta.slice(); for (const tr of o.tracks) all.push(...evs(tr));
-      out = [...chunk('MThd', [0, 0, 0, 1, ppq >> 8, ppq & 255]), ...chunk('MTrk', ser(all))];
+      const all = meta.slice(); for (const tr of o.tracks) for (const e of evs(tr)) all.push(e);
+      out = chunk('MThd', [0, 0, 0, 1, ppq >> 8, ppq & 255]).concat(chunk('MTrk', ser(all)));
     } else {
-      out = [...chunk('MThd', [0, 1, 0, o.tracks.length + 1, ppq >> 8, ppq & 255]), ...chunk('MTrk', ser(meta))];
-      for (const tr of o.tracks) out.push(...chunk('MTrk', ser([{t:0, k:0, b:text(3, tr.name)}, ...evs(tr)])));
+      out = chunk('MThd', [0, 1, 0, o.tracks.length + 1, ppq >> 8, ppq & 255]).concat(chunk('MTrk', ser(meta)));
+      for (const tr of o.tracks) out = out.concat(chunk('MTrk', ser([{t:0, k:0, b:text(3, tr.name)}].concat(evs(tr)))));
     }
     return new Uint8Array(out);
   }

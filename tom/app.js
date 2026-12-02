@@ -39,6 +39,7 @@ if (window.AndroidMidi && AndroidMidi.available()){
 }
 
 /* ---------------- project state ---------------- */
+const MAXB = 32;                                   // up to 32 banks = 256 sounds
 function freshProject(){
   // v2: instruments are bank * 8 + pad; bank 0 is the internal set, banks 1.. are the cartridges listed in PJ.banks
   return {v:2, tpq:24, tempo:120, pat:0, song:0, banks:[], bank:0, cartBank:1, kitName:'Factory', kit:TOMP.kit('Factory'),
@@ -50,18 +51,77 @@ function freshProject(){
     midi:{ch:1, mode:1, inId:'all', outId:'', notesOut:true, bankCh:false, clockIn:0, clockOut:24, thru:false, learn:{}},
     foot:0, sr:'auto', songLoop:false};
 }
+/* Every project that comes in (saved state, .json, SysEx dump) is checked field by field against a fresh one: wrong types
+   take the default, numbers are clamped to their ranges, broken patterns / songs / kit entries are dropped. A bad file
+   can't break the app or get saved and break the next start. */
+function sanitizeProject(src){
+  const f = freshProject(), o = src && typeof src === 'object' && !Array.isArray(src) ? src : {};
+  const num = (v, lo, hi, d) => typeof v === 'number' && isFinite(v) ? Math.min(hi, Math.max(lo, v)) : d;
+  const int = (v, lo, hi, d) => { const n = num(v, lo, hi, d); return n === d ? d : Math.round(n); };
+  const isObj = v => v && typeof v === 'object' && !Array.isArray(v);
+  // same shape as the default: keep a value only if it has the default's type (objects recurse)
+  const like = (def, v) => {
+    if (!isObj(def)) return v !== undefined && v !== null && typeof v === typeof def && (typeof v !== 'number' || isFinite(v)) && Array.isArray(v) === Array.isArray(def) ? v : def;
+    const out = {}; const vv = isObj(v) ? v : {};
+    for (const k of Object.keys(def)) out[k] = like(def[k], vv[k]);
+    for (const k of Object.keys(vv)) if (!(k in def) && k !== '__proto__' && k !== 'constructor' && k !== 'prototype') out[k] = vv[k];
+    return out;
+  };
+  const pj = {};
+  for (const k of Object.keys(f)) pj[k] = f[k];
+  pj.v = o.v === 1 ? 1 : 2; pj.tpq = o.tpq === 24 ? 24 : 0;
+  pj.tempo = int(o.tempo, 40, 240, 120);
+  pj.kitName = typeof o.kitName === 'string' ? o.kitName : f.kitName;
+  if (typeof o.cartId === 'string') pj.cartId = o.cartId;
+  pj.banks = Array.isArray(o.banks) ? o.banks.slice(0, MAXB).map(b => typeof b === 'string' ? b : '') : [];
+  pj.bank = int(o.bank, 0, MAXB - 1, 0); pj.cartBank = int(o.cartBank, 0, MAXB - 1, 1);
+  pj.pat = int(o.pat, 0, 99, 0); pj.song = int(o.song, 0, 99, 0);
+  pj.foot = int(o.foot, 0, 99, 0); pj.songLoop = !!o.songLoop;
+  pj.sr = o.sr === 'auto' || (typeof o.sr === 'number' && o.sr >= 8000 && o.sr <= 192000) ? o.sr : 'auto';
+  // patterns: {meas 1..99, sig [n, d], ev:[{t, i, l, tn?, p?, r?}]}
+  const ev = e => { if (!isObj(e) || typeof e.t !== 'number' || !isFinite(e.t) || e.t < 0) return null;
+    const x = {t:Math.round(e.t), i:int(e.i, 0, MAXB * 8 - 1, 0), l:int(e.l, 0, 7, 7)};
+    if (e.tn != null) x.tn = int(e.tn, 0, 31, 16); if (e.p != null) x.p = int(e.p, 0, 2, 1); if (e.r != null) x.r = !!e.r; return x; };
+  const pat = p => { if (!isObj(p)) return null; const sig = Array.isArray(p.sig) && [1, 2, 4, 8, 16, 32].includes(p.sig[1]) ? [int(p.sig[0], 1, 32, 4), p.sig[1]] : [4, 4];
+    const e = Array.isArray(p.ev) ? p.ev.map(ev).filter(Boolean) : []; e.sort((a, b) => a.t - b.t);
+    return {...like({}, p), meas:int(p.meas, 1, 99, 1), sig, ev:e}; };
+  const list = (v, fn, d) => Array.isArray(v) ? Array.from({length:Math.min(100, Math.max(v.length, 0))}, (_, k) => fn(v[k])) : d;
+  pj.patterns = list(o.patterns, pat, f.patterns);
+  const KINDS = ['p', 'sub', 'start', 'end', 'tempo', 'vol'];
+  const step = x => { if (!isObj(x) || !KINDS.includes(x.k)) return null; const y = {k:x.k};
+    if (x.k === 'p' || x.k === 'sub' || x.k === 'end') y.n = int(x.n, 0, 99, 0); if (x.k === 'tempo') y.v = int(x.v, 40, 240, 120); if (x.k === 'vol') y.v = int(x.v, 0, 7, 7); return y; };
+  const song = x => isObj(x) ? {tempo:int(x.tempo, 40, 240, 120), human:num(x.human, 0, 99, 0), steps:Array.isArray(x.steps) ? x.steps.map(step).filter(Boolean) : []} : null;
+  pj.songs = list(o.songs, song, f.songs);
+  // kit: one entry per instrument
+  const kd = f.kit[0];
+  const kitE = k => { if (!isObj(k)) return null; const x = {tn:int(k.tn, 0, 31, kd.tn), vol:int(k.vol, 0, 7, kd.vol), pan:int(k.pan, 0, 2, kd.pan), rev:!!k.rev, rs:num(k.rs, 0, 1, 0), ts:num(k.ts, 0, 1, 0)};
+    if (k.mix != null) x.mix = num(k.mix, 0, 1.5, 1); if (typeof k.src === 'string' && k.src.includes('/')) x.src = k.src; return x; };
+  pj.kit = Array.isArray(o.kit) ? Array.from({length:Math.min(MAXB * 8, o.kit.length)}, (_, i) => kitE(o.kit[i])) : f.kit;
+  const flags = v => { const r = {}; if (isObj(v)) for (const [k, b] of Object.entries(v)) if (/^\d+$/.test(k) && +k < MAXB * 8) r[k] = !!b; return r; };
+  pj.mix = {mute:flags(o.mix && o.mix.mute), solo:flags(o.mix && o.mix.solo)};
+  pj.rec = like(f.rec, o.rec); pj.rec.ec = int(pj.rec.ec, 0, 9, 5); pj.rec.clickInst = int(pj.rec.clickInst, 0, 7, 5);
+  pj.midi = like(f.midi, o.midi); pj.midi.ch = int(pj.midi.ch, 1, 16, 1); if (!isObj(pj.midi.learn)) pj.midi.learn = {};
+  if (o.midi && typeof o.midi.clockOut === 'number' && isFinite(o.midi.clockOut)) pj.midi.clockOut = o.midi.clockOut;
+  const e = pj.engine = like(f.engine, o.engine);
+  e.clock = num(e.clock, 5000, 50000, 25000); e.outFc = num(e.outFc, 1000, 20000, 11500); e.drive = num(e.drive, 0.1, 10, 1.4);
+  e.master = num(e.master, 0, 2, 0.8); e.revSend = num(e.revSend, 0, 2, 1); e.tcSend = num(e.tcSend, 0, 2, 1);
+  const fx = isObj(o.fx) ? o.fx : {};
+  pj.fx = like(f.fx, fx);
+  pj.fx.rev = like(f.fx.rev, fx.rev); pj.fx.tc = like(f.fx.tc, fx.tc);
+  if (typeof fx.tc?.sync === 'string') pj.fx.tc.sync = fx.tc.sync;
+  return pj;
+}
 let PJ;
 try { PJ = JSON.parse(localStorage.getItem('tom-project') || 'null'); } catch(e){ PJ = null; }
 if (!PJ || (PJ.v !== 1 && PJ.v !== 2)) PJ = freshProject();
+try { PJ = sanitizeProject(PJ); } catch(e){ console.error(e); PJ = freshProject(); }
 // projects saved before the sequencer ran at 24 PPQ kept 96 ticks a quarter: scale them down
 function to24(pj){ if (pj.tpq === 24) return; for (const p of pj.patterns || []) if (p) { for (const e of p.ev) e.t = Math.round(e.t / 4); } pj.tpq = 24; }
 to24(PJ);
-{ const f = freshProject(); for (const k of Object.keys(f)) if (PJ[k] == null) PJ[k] = f[k]; for (const k of ['rec', 'fx', 'engine', 'midi']) PJ[k] = Object.assign({}, f[k], PJ[k]); PJ.fx.rev = Object.assign({}, f.fx.rev, PJ.fx.rev); PJ.fx.tc = Object.assign({}, f.fx.tc, PJ.fx.tc); }
 let saveT = 0; const save = () => { clearTimeout(saveT); saveT = setTimeout(() => { try { localStorage.setItem('tom-project', JSON.stringify(PJ)); } catch(e){} }, 400); };
 
 /* ---------------- ROMs ---------------- */
 let ROM = {carts:[], firmware:null}, FILES = {}, SND = [], SNDNAME = [];
-const MAXB = 32;                                   // up to 32 banks = 256 sounds
 function internalCart(){ return ROM.carts.find(c => c.file === 'TOMinbth') || ROM.carts[0]; }
 const cartById = id => ROM.carts.find(c => c.id === id);
 const NB = () => Math.max(1, PJ.banks.length);
@@ -545,7 +605,7 @@ function buildFP(){
 function knobDraw(){ $('#knobI').style.transform = `rotate(${180 + (-135 + PJ.engine.master * 270)}deg)`; }
 function setMode(m){ UI.mode = m; UI.row = 0; UI.buf = ''; UI.target = null; fpRender(); }
 function moveRow(d){ UI.row = (UI.row + d + 13) % 13; UI.buf = ''; UI.target = null; fpRender(); }
-function setTempo(v, show){ PJ.tempo = clamp(Math.round(v), 40, 240); seq.bpm = PJ.tempo; $('#hTempo').value = PJ.tempo; pushParams();
+function setTempo(v, show){ PJ.tempo = clamp(Math.round(v) || 120, 40, 240); seq.bpm = PJ.tempo; $('#hTempo').value = PJ.tempo; pushParams();
   if (show){ UI.dispOverride = String(PJ.tempo % 100).padStart(2, '0') + (PJ.tempo >= 100 ? '.' : ''); clearTimeout(setTempo.t); setTempo.t = setTimeout(() => { UI.dispOverride = null; fpRender(); }, 1200); }
   fpRender(); }
 function startStop(){
@@ -645,7 +705,7 @@ function copyAppendPattern(a, b){
   const src = getPat(a), dst = PJ.patterns[b];
   if (!dst || !dst.ev.length){ PJ.patterns[b] = JSON.parse(JSON.stringify(src)); toast('Copied to pattern ' + b); return; }
   if (dst.sig[0] !== src.sig[0] || dst.sig[1] !== src.sig[1]){ toast('Time signatures differ'); return; }
-  const off = patLen(dst), m = clamp(dst.meas + src.meas, 1, 99); dst.ev.push(...src.ev.map(e => ({...e, t:e.t + off}))); dst.meas = m; dst.ev = dst.ev.filter(e => e.t < patLen(dst));
+  const off = patLen(dst), m = clamp(dst.meas + src.meas, 1, 99); dst.ev = dst.ev.concat(src.ev.map(e => ({...e, t:e.t + off}))); dst.meas = m; dst.ev = dst.ev.filter(e => e.t < patLen(dst));
   toast('Appended to pattern ' + b);
 }
 function resizePattern(p, meas, sig){ p.meas = meas; p.sig = sig; const L = patLen(p); p.ev = p.ev.filter(e => e.t < L); }
@@ -698,7 +758,12 @@ function exportable(){ const o = JSON.parse(JSON.stringify(PJ)); for (const p of
   return o; }
 function saveProjectFile(){ download('tom-project.json', JSON.stringify(exportable()), 'application/json'); toast('Project saved'); }
 function loadDump(obj){
-  if (obj.patterns && obj.songs){ const f = freshProject(); PJ = Object.assign(f, obj); for (const k of ['rec', 'fx', 'engine', 'midi']) PJ[k] = Object.assign({}, f[k], obj[k]); if (!PJ.banks) PJ.banks = []; if (!PJ.v) PJ.v = 1; if (obj.tpq !== 24) PJ.tpq = 0; to24(PJ); if (ROM.carts.length){ migrate(); syncBanks(); } save(); pushParams(); assignSounds(); render(); toast('Data loaded'); }
+  if (!obj || !Array.isArray(obj.patterns) || !Array.isArray(obj.songs)){ toast('Not a TOM project'); return; }
+  let np; try { np = sanitizeProject({v:1, ...obj}); to24(np); } catch(e){ toast('Bad project file'); return; }
+  const old = PJ; PJ = np;
+  try { if (ROM.carts.length){ migrate(); syncBanks(); } pushParams(); assignSounds(); render(); }
+  catch(e){ console.error(e); PJ = old; pushParams(); assignSounds(); render(); toast('Could not load that project: ' + e.message); return; }
+  save(); toast('Data loaded');
 }
 function sendDump(){
   const syx = SMF.sysexPack({...exportable(), midi:undefined});
@@ -751,7 +816,7 @@ function importMidi(buf, opts){
   const sig = m.sigs[0] ? [m.sigs[0].n, m.sigs[0].d] : [4, 4], ml = sig[0] * WHOLE / sig[1];
   const g = opts.quant ? ecTicks() : 1;
   notes.forEach(n => n.t = Math.round(n.t / g) * g);
-  const total = Math.max(1, Math.ceil((Math.max(...notes.map(n => n.t)) + 1) / ml));
+  const total = Math.max(1, Math.ceil((notes.reduce((a, n) => Math.max(a, n.t), 0) + 1) / ml));
   if (m.tempos[0]) setTempo(m.tempos[0].bpm);
   if (opts.asSong && total > opts.chunk){
     const chunk = opts.chunk, need = Math.ceil(total / chunk), free = [];
@@ -805,7 +870,10 @@ function render(){ fpRender(); renderTabs(); renderPanel(); status(); $('#hTempo
 function renderTabs(){ if (window.Lay) Lay.keys(); }
 function renderIfTab(t){ if (UI.tab === t) renderPanel(); }
 const sel = (opts, val, onch) => { const s = h('select', {on:{change:e => onch(e.target.value)}}); for (const o of opts){ const [v, t] = Array.isArray(o) ? o : [o, o]; s.append(h('option', {value:v, selected:String(v) === String(val)}, t)); } return s; };
-const num = (val, min, max, onch, step = 1) => h('input', {type:'number', min, max, step, value:val, on:{change:e => onch(clamp(+e.target.value, min, max))}});
+// number fields: integers unless the step says otherwise; empty or junk input puts the old value back
+const num = (val, min, max, onch, step = 1) => h('input', {type:'number', min, max, step, value:val, on:{change:e => {
+  let v = parseFloat(e.target.value); if (!isFinite(v)){ e.target.value = val; return; }
+  v = clamp(step >= 1 ? Math.round(v) : Math.round(v / step) * step, min, max); val = v; e.target.value = v; onch(v); }}});
 const rng = (label, val, min, max, step, onch, fmt = v => v) => { const sp = h('span', {}, fmt(val));
   return h('label', {}, label + ' ', sp, h('input', {type:'range', min, max, step, value:val, on:{input:e => { sp.textContent = fmt(+e.target.value); onch(+e.target.value); }}})); };
 const chk = (label, val, onch) => h('label', {}, h('input', {type:'checkbox', checked:!!val, on:{change:e => onch(e.target.checked)}}), label);
@@ -832,7 +900,7 @@ function panelPattern(P){
   P.append(h('div', {className:'row'},
     btn('◀ Reframe', () => { reframe(p, -ecTicks()); save(); renderPanel(); }), btn('Reframe ▶', () => { reframe(p, ecTicks()); save(); renderPanel(); }),
     btn('Copy/Append to…', () => { const t = prompt('Target pattern (0-99)'); if (t != null && t !== '') { copyAppendPattern(PJ.pat, clamp(+t, 0, 99)); save(); renderPanel(); } }),
-    btn('Double', () => { const ev = p.ev.map(e => ({...e, t:e.t + L})); if (p.meas * 2 <= 99){ p.meas *= 2; p.ev.push(...ev); save(); renderPanel(); } }),
+    btn('Double', () => { const ev = p.ev.map(e => ({...e, t:e.t + L})); if (p.meas * 2 <= 99){ p.meas *= 2; p.ev = p.ev.concat(ev); save(); renderPanel(); } }),
     btn('Erase pattern', () => { if (confirm('Erase pattern ' + PJ.pat + '?')){ PJ.patterns[PJ.pat] = {meas:1, sig:[4, 4], ev:[]}; save(); renderPanel(); } })));
   // grid
   const step = WHOLE / UI.res, cols = Math.round(L / step), beat = WHOLE / p.sig[1], ml = L / p.meas;

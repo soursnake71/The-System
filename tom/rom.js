@@ -52,6 +52,9 @@ const TOMROM = (() => {
 
   // minimal zip reader (store + deflate via DecompressionStream)
   async function unzip(buf){
+    try { return await unzipRaw(buf); } catch(e){ throw new Error(e.message === 'Not a zip file' ? e.message : 'Damaged zip file (' + e.message + ')'); }
+  }
+  async function unzipRaw(buf){
     const d = new Uint8Array(buf), dv = new DataView(buf), files = {};
     let e = d.length - 22; while (e >= 0 && dv.getUint32(e, true) !== 0x06054b50) e--;
     if (e < 0) throw new Error('Not a zip file');
@@ -72,11 +75,13 @@ const TOMROM = (() => {
   function parseHex(text){
     const out = []; let base = 0, top = 0;
     for (const line of text.split(/\r?\n/)){
-      if (line[0] !== ':') continue;
-      const b = line.slice(1).match(/../g).map(x => parseInt(x, 16)), n = b[0], addr = b[1] << 8 | b[2], ty = b[3];
+      if (line[0] !== ':' || !/^:([0-9a-f]{2}){5,}\s*$/i.test(line)) continue;      // skip damaged records
+      const b = line.trim().slice(1).match(/../g).map(x => parseInt(x, 16)), n = b[0], addr = b[1] << 8 | b[2], ty = b[3];
+      if (b.length < n + 5) continue;
       if (ty === 0){ for (let i = 0; i < n; i++){ out[base + addr + i] = b[4 + i]; } top = Math.max(top, base + addr + n); }
       else if (ty === 2) base = (b[4] << 8 | b[5]) << 4; else if (ty === 4) base = (b[4] << 8 | b[5]) << 16; else if (ty === 1) break;
     }
+    if (top > 0x400000) throw new Error('HEX file addresses beyond 4 MB');
     const r = new Uint8Array(top).fill(0xFF); out.forEach((v, i) => { if (v != null) r[i] = v; }); return r;
   }
   const isChip = (img, base) => base < img.length && !!chipHeader(img, base);
