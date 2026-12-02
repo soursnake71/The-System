@@ -5,7 +5,7 @@ name: TOM 420 release
 on:
   push:
     branches: [main, 'claude/**', 'ccr-**']
-    paths: ['tom/**', 'plugins/tom/**', 'plugins/CMakeLists.txt', 'plugins/tools/hosttest/**', 'android/**', '.github/workflows/tom-release.yml']
+    paths: ['tom/**', 'plugins/tom/**', 'plugins/CMakeLists.txt', 'plugins/tools/hosttest/**', 'plugins/installer/tom.iss', 'android/**', '.github/workflows/tom-release.yml']
   workflow_dispatch:
 permissions:
   contents: write
@@ -56,8 +56,19 @@ jobs:
           fi
           ls -la out
           cd out && 7z a -tzip "../Omega-TOM-${{ matrix.name }}.zip" . >/dev/null
+      - name: Windows installer
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" "/DBuildDir=$PWD\out" "/DAppVer=$env:VERSION" /O"$PWD" plugins\installer\tom.iss
+          Get-ChildItem Omega-TOM-Setup-Windows.exe
       - uses: actions/upload-artifact@v4
-        with: {name: 'tom-${{ matrix.name }}', path: 'Omega-TOM-${{ matrix.name }}.zip', if-no-files-found: error}
+        with:
+          name: 'tom-${{ matrix.name }}'
+          path: |
+            Omega-TOM-${{ matrix.name }}.zip
+            Omega-TOM-Setup-Windows.exe
+          if-no-files-found: error
   apk:
     runs-on: ubuntu-latest
     steps:
@@ -89,7 +100,7 @@ jobs:
           notes="TOM 420 $VERSION (from ${GITHUB_REF_NAME}, ${GITHUB_SHA::7}). No sounds are built in: import your TOM cartridges (the TOM v1.6 zip, TOM16.bin, cart or chip dumps, Intel HEX) or samples.
 
           - Android: open tom-420.apk on the phone and allow installing from your browser or files app. Works offline; USB / Bluetooth MIDI; exports go to Download/TOM 420.
-          - Windows: unzip Omega-TOM-Windows.zip, copy 'Omega TOM.vst3' into C:\\Program Files\\Common Files\\VST3. 'Omega TOM.exe' runs on its own.
+          - Windows: Omega-TOM-Setup-Windows.exe installs the VST3 into C:\\Program Files\\Common Files\\VST3 and the standalone app (Windows may warn about an unknown publisher: More info > Run anyway). Or unzip Omega-TOM-Windows.zip and copy 'Omega TOM.vst3' yourself.
           - Mac: unzip Omega-TOM-Mac.zip, copy 'Omega TOM.vst3' to /Library/Audio/Plug-Ins/VST3 and 'Omega TOM.component' to /Library/Audio/Plug-Ins/Components. If the DAW refuses it: xattr -cr /Library/Audio/Plug-Ins/VST3/Omega*
           - Linux: unzip Omega-TOM-Linux.zip, copy 'Omega TOM.vst3' into ~/.vst3."
           gh release view tom-latest >/dev/null 2>&1 || gh release create tom-latest --title "TOM 420 (latest)" --notes "$notes" --target "$GITHUB_SHA"
