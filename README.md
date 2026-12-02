@@ -39,6 +39,8 @@ A model of the 1985 Sequential TOM drum machine, worked out from its v1.6 firmwa
 - MIDI file import (any PPQ, long files split into patterns plus a song) and export (24-960 PPQ, type 0/1, track per sound). WAV export at 22.05-192 kHz in 16/24/32-bit float.
 - Effects: a Yamaha REV7-style reverb (12 programs: hall, room, vocal, plate, early reflections, gate, reverse gate and more) and a TC 2290-style dynamic delay (10 presets).
 - Presets: 9 kits, demo patterns and songs. Open `https://<your-username>.github.io/<repo>/tom/`.
+- Android app: `tom-420.apk` in the `tom-latest` release (built by `.github/workflows/tom-release.yml`). It carries the app inside and works offline, with USB / Bluetooth MIDI. Exports go to Download/TOM 420.
+- VST3 (AU on Mac, plus a standalone app): Omega TOM, in the same release. It is an instrument with the same engine: `plugins/tom/TomEngine.h` is a line-for-line port of `tom/worklet.js`, and `tom/tools/compare.mjs` checks they render the same samples. It plays the firmware's MIDI note map, and the app's patterns and songs follow the host's transport. Load a project .json saved by the app. Carts and samples are imported the same way and saved inside your song.
 
 ## Using a USB-C interface
 Plug it in, open the Audio tab and tap Enable input. When Chrome asks, allow the microphone. Pick the interface under Setup, then Device if it isn't the default.

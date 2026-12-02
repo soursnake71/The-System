@@ -39,7 +39,7 @@ class Rev7 {
     this.pre = S(Math.ceil(sr * 0.25) + 4); this.pw = 0;
     this.er = S(Math.ceil(sr * 0.5) + 4); this.ew = 0;
     const base = [1557, 1617, 1491, 1422, 1277, 1356, 1188, 1116];
-    this.lines = base.map(b => ({buf:S(Math.ceil(b * sr / 44100 * 2.6) + 64), w:0, len:b, damp:new OnePole(), g:0.8, ph:Math.random() * 6.28}));
+    this.lines = base.map((b, i) => ({buf:S(Math.ceil(b * sr / 44100 * 2.6) + 64), w:0, len:b, damp:new OnePole(), g:0.8, ph:i * 0.7854}));
     this.base = base;
     this.ap = [142, 107, 379, 277].map(n => ({buf:S(Math.ceil(n * sr / 44100 * 2) + 4), n:Math.round(n * sr / 44100), w:0}));
     this.inHP = new Biquad(); this.inLP = new Biquad(); this.outL = new Biquad(); this.outR = new Biquad();

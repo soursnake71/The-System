@@ -30,6 +30,12 @@ android {
       manifestPlaceholders = [startUrl:'https://soursnake71.github.io/The-System/twelve/']
       buildConfigField 'String', 'START_URL', '"https://soursnake71.github.io/The-System/twelve/"'
     }
+    tom {
+      dimension 'app'
+      applicationId 'com.thesnakedevice.tom'
+      manifestPlaceholders = [startUrl:'https://soursnake71.github.io/The-System/tom/']
+      buildConfigField 'String', 'START_URL', '"https://soursnake71.github.io/The-System/tom/"'
+    }
   }
   signingConfigs {
     release {
@@ -45,6 +51,7 @@ android {
 dependencies {
   implementation 'com.google.androidbrowserhelper:androidbrowserhelper:2.5.0'
   twelveImplementation 'androidx.webkit:webkit:1.12.1'
+  tomImplementation 'androidx.webkit:webkit:1.12.1'
 }
 
 // Omega Twelve carries the web app inside the APK: copy ../twelve (the app's files, not its tools) into its assets
@@ -55,3 +62,12 @@ tasks.register('copyTwelveWeb', Copy) {
 }
 android.sourceSets.twelve.assets.srcDirs += [twelveAssets]
 tasks.matching { it.name.startsWith('merge') && it.name.contains('Twelve') && it.name.endsWith('Assets') }.configureEach { dependsOn 'copyTwelveWeb' }
+
+// TOM 420 carries its web app the same way: ../tom (the app's files, without the notes) into assets/tom
+def tomAssets = layout.buildDirectory.dir('tomAssets')
+tasks.register('copyTomWeb', Copy) {
+  from('../../tom') { exclude '*.md' }
+  into tomAssets.map { it.dir('tom') }
+}
+android.sourceSets.tom.assets.srcDirs += [tomAssets]
+tasks.matching { it.name.startsWith('merge') && it.name.contains('Tom') && it.name.endsWith('Assets') }.configureEach { dependsOn 'copyTomWeb' }

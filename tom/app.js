@@ -9,6 +9,34 @@ const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const PPQ = 96, WHOLE = PPQ * 4;
 const INST_NAMES = ['Bass', 'Snare', 'Tom 1', 'Tom 2', 'Open Hat', 'Closed Hat', 'Crash', 'Claps'];
 
+/* ---------------- Android app: native MIDI shaped like Web MIDI (TomActivity) ---------------- */
+if (window.AndroidMidi && AndroidMidi.available()){
+  const access = {inputs:new Map(), outputs:new Map(), onstatechange:null, sysexEnabled:true};
+  const scan = () => {
+    const seen = new Set();
+    for (const d of JSON.parse(AndroidMidi.list())){
+      seen.add(d.id);
+      if (d.kind === 'input' && !access.inputs.has(d.id)){
+        const port = {id:d.id, name:d.name, type:'input', _h:null};
+        Object.defineProperty(port, 'onmidimessage', {get(){ return this._h; }, set(fn){ this._h = fn; if (fn) AndroidMidi.listen(d.id); }});
+        access.inputs.set(d.id, port);
+      } else if (d.kind === 'output' && !access.outputs.has(d.id)) access.outputs.set(d.id, {id:d.id, name:d.name, type:'output', send:bytes => AndroidMidi.send(d.id, Array.from(bytes).join(','))});
+    }
+    for (const m of [access.inputs, access.outputs]) for (const id of [...m.keys()]) if (!seen.has(id)) m.delete(id);
+  };
+  // Android hands MIDI over in packets that can hold several messages: split them before the parser sees them
+  const split = bytes => { const out = []; let i = 0;
+    while (i < bytes.length){ const b = bytes[i];
+      if (b === 0xF0){ let j = i; while (j < bytes.length && bytes[j] !== 0xF7) j++; out.push(bytes.slice(i, j + 1)); i = j + 1; continue; }
+      const n = b >= 0xF8 ? 1 : (b & 0xF0) === 0xC0 || (b & 0xF0) === 0xD0 || b === 0xF3 || b === 0xF1 ? 2 : b === 0xF6 ? 1 : 3;
+      out.push(bytes.slice(i, i + n)); i += n; }
+    return out; };
+  window.__tomMidi = (id, bytes) => { const p = access.inputs.get(id); if (p && p._h) for (const m of split(bytes)) p._h({data:Uint8Array.from(m), target:p}); };
+  window.__tomMidiChanged = () => { scan(); if (access.onstatechange) access.onstatechange({}); };
+  scan();
+  navigator.requestMIDIAccess = () => Promise.resolve(access);
+}
+
 /* ---------------- project state ---------------- */
 function freshProject(){
   return {v:1, tempo:120, pat:0, song:0, cart:1, kitName:'Factory', kit:TOMP.kit('Factory'),
@@ -587,7 +615,13 @@ document.addEventListener('keydown', e => {
 });
 
 /* ---------------- file I/O ---------------- */
-function download(name, data, type){ const a = h('a', {href:URL.createObjectURL(new Blob([data], {type})), download:name}); document.body.append(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 2000); }
+function download(name, data, type){
+  const blob = new Blob([data], {type});
+  if (window.AndroidTom){
+    // the Android app has no browser downloads: hand the file over, it goes to Downloads/TOM 420
+    const r = new FileReader(); r.onload = () => { const where = AndroidTom.save(String(r.result).split(',')[1], name, type || 'application/octet-stream'); toast(where.startsWith('error') ? 'Save failed: ' + where.slice(7) : 'Saved to ' + where, 4000); }; r.readAsDataURL(blob); return;
+  }
+  const a = h('a', {href:URL.createObjectURL(blob), download:name}); document.body.append(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 2000); }
 function exportable(){ const o = JSON.parse(JSON.stringify(PJ)); for (const p of o.patterns) if (p) p.ev.forEach(e => delete e._skip); return o; }
 function saveProjectFile(){ download('tom-project.json', JSON.stringify(exportable()), 'application/json'); toast('Project saved'); }
 function loadDump(obj){
@@ -944,5 +978,5 @@ $('#hTempo').onchange = e => setTempo(+e.target.value);
 window.TOMAPP = {get PJ(){ return PJ; }, onMidi, seq, UI, timeline, padHit};
 buildFP(); render();
 (async () => { const files = await TOMROM.load(); if (files) try { FILES = files; await rebuild(false); } catch(e){} if (!ROM.carts.length) $('#romgate').classList.add('show'); })();
-if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+if ('serviceWorker' in navigator && !window.AndroidTom) navigator.serviceWorker.register('sw.js').catch(() => {});
 })();

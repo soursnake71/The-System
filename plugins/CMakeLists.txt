@@ -140,3 +140,38 @@ if(TARGET OmegaTwelve)
   target_link_libraries(twelve_proc_test PRIVATE juce::juce_audio_utils juce::juce_recommended_config_flags)
   set_target_properties(twelve_proc_test PROPERTIES EXCLUDE_FROM_ALL TRUE)
 endif()
+
+# Omega TOM: the Sequential Circuits TOM model (tom/ in the app) as an instrument, plus a standalone app.
+# Sounds come only from imported cartridge ROMs / converted samples (none are shipped). Engine checked against the app:
+# node tom/tools/compare.mjs <build>/tom_test <cart.bin> <dir>
+if(NOT OMEGA_ONLY OR "Tom" IN_LIST OMEGA_ONLY)
+  juce_add_binary_data(OmegaTomData HEADER_NAME BinaryData.h NAMESPACE BinaryData SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/../tom/faceplate.jpg)
+  juce_add_plugin(OmegaTom
+    PRODUCT_NAME "Omega TOM"
+    COMPANY_NAME "The Omega System"
+    BUNDLE_ID "com.thesnakedevice.omega.Tom"
+    PLUGIN_MANUFACTURER_CODE Omga
+    PLUGIN_CODE Otom
+    FORMATS ${OMEGA_FORMATS} Standalone
+    IS_SYNTH TRUE
+    NEEDS_MIDI_INPUT TRUE
+    NEEDS_MIDI_OUTPUT TRUE
+    IS_MIDI_EFFECT FALSE
+    VST3_CATEGORIES Instrument Drum
+    AU_MAIN_TYPE kAudioUnitType_MusicDevice
+    COPY_PLUGIN_AFTER_BUILD FALSE)
+  target_sources(OmegaTom PRIVATE tom/TomPlugin.cpp tom/TomEditor.cpp)
+  target_compile_definitions(OmegaTom PUBLIC JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_VST3_CAN_REPLACE_VST2=0 JUCE_DISPLAY_SPLASH_SCREEN=0
+    JUCE_USE_MP3AUDIOFORMAT=1 JUCE_USE_FLAC=1 JUCE_USE_OGGVORBIS=1 JUCE_USE_WINDOWS_MEDIA_FORMAT=1)
+  target_link_libraries(OmegaTom PRIVATE OmegaTomData juce::juce_audio_utils PUBLIC juce::juce_recommended_config_flags juce::juce_recommended_lto_flags juce::juce_recommended_warning_flags)
+endif()
+add_executable(tom_test tom/test.cpp)
+# drives the TOM processor directly (carts, samples, MIDI, sequencer, state): <build>/tom_proc_test <roms.zip> <sample.wav> <dir>
+if(TARGET OmegaTom)
+  juce_add_console_app(tom_proc_test PRODUCT_NAME "tom_proc_test")
+  target_sources(tom_proc_test PRIVATE tom/proctest.cpp tom/TomPlugin.cpp tom/TomEditor.cpp)
+  target_compile_definitions(tom_proc_test PRIVATE JUCE_MODAL_LOOPS_PERMITTED=1 JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JucePlugin_Name="Omega TOM"
+    JUCE_USE_MP3AUDIOFORMAT=1 JUCE_USE_FLAC=1 JUCE_USE_OGGVORBIS=1)
+  target_link_libraries(tom_proc_test PRIVATE OmegaTomData juce::juce_audio_utils juce::juce_recommended_config_flags)
+  set_target_properties(tom_proc_test PROPERTIES EXCLUDE_FROM_ALL TRUE)
+endif()
