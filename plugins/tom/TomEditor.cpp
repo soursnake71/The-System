@@ -126,25 +126,38 @@ struct TomEditor::CartModel : juce::ListBoxModel {
 TomEditor::TomEditor(TomProcessor& p) : AudioProcessorEditor(p), proc(p), face(p) {
     setResizable(true, true); setResizeLimits(720, 700, 1600, 1500);
     getConstrainer()->setFixedAspectRatio(0);
-    addAndMakeVisible(face); face.onMessage = [this](const juce::String& s) { say(s); };
+    addAndMakeVisible(content);
+    content.addAndMakeVisible(face); face.onMessage = [this](const juce::String& s) { say(s); };
     tabs.setColour(juce::TabbedComponent::backgroundColourId, CARD);
-    tabs.addTab("Kit", CARD, makeKit(), true); tabs.addTab("FX", CARD, makeFx(), true); tabs.addTab("Sequencer", CARD, makeSeq(), true); tabs.addTab("Carts", CARD, makeCarts(), true);
-    addAndMakeVisible(tabs);
-    status.setColour(juce::Label::textColourId, DIM); addAndMakeVisible(status);
+    tabs.addTab("Kit", CARD, makeKit(), true); tabs.addTab("Mixer", CARD, makeMixer(), true); tabs.addTab("FX", CARD, makeFx(), true); tabs.addTab("Random", CARD, makeRandom(), true);
+    tabs.addTab("Sequencer", CARD, makeSeq(), true); tabs.addTab("Carts", CARD, makeCarts(), true);
+    content.addAndMakeVisible(tabs);
+    status.setColour(juce::Label::textColourId, DIM); content.addAndMakeVisible(status);
+    // ZOOM: the Omega loupe (as in the XR10 / DSS-1); the dice rolls a kit and the effects
+    zoomBtn.setClickingTogglesState(false); zoomBtn.onClick = [this] { loupe.toggle(); }; content.addAndMakeVisible(zoomBtn);
+    diceBtn.onClick = [this] { proc.randomKit(rndOpts); proc.randomFx(); refreshCarts(); say("Random kit and effects (Random tab: undo)"); }; content.addAndMakeVisible(diceBtn);
+    addAndMakeVisible(loupe);
+    loupe.target = [this]() -> juce::Component* { return &content; };
+    loupe.onChange = [this](bool on) { zoomBtn.setColour(juce::TextButton::buttonColourId, on ? juce::Colour(0xffe8a920) : juce::Colour(0xff2a2e34)); zoomBtn.setColour(juce::TextButton::textColourOffId, on ? juce::Colours::black : INK); };
+    loupe.onChange(false);
     say(proc.carts().empty() ? "No sounds yet: import the TOM cartridges (zip, TOM16.bin, cart or chip dumps) or samples in the Carts tab. Nothing is synthesized." : "Ready: " + juce::String((int) proc.carts().size()) + " cartridges");
-    if (proc.carts().empty()) tabs.setCurrentTabIndex(3);
+    if (proc.carts().empty()) tabs.setCurrentTabIndex(5);
     setSize(960, 980);
-    startTimerHz(4);
+    startTimerHz(15);
 }
-TomEditor::~TomEditor() { if (cartList) cartList->setModel(nullptr); }
+TomEditor::~TomEditor() { loupe.setActive(false); if (cartList) cartList->setModel(nullptr); }
 void TomEditor::paint(juce::Graphics& g) { g.fillAll(BG); }
 void TomEditor::resized() {
-    auto r = getLocalBounds();
+    content.setBounds(getLocalBounds()); loupe.setBounds(getLocalBounds()); loupe.toFront(false);
+    auto r = content.getLocalBounds();
     face.setBounds(r.removeFromTop(juce::roundToInt(r.getWidth() * 331.0 / 600.0)));
-    status.setBounds(r.removeFromBottom(24).reduced(8, 0));
+    auto st = r.removeFromBottom(28);
+    diceBtn.setBounds(st.removeFromRight(80).reduced(2)); zoomBtn.setBounds(st.removeFromRight(70).reduced(2));
+    status.setBounds(st.reduced(8, 0));
     tabs.setBounds(r.reduced(4));
 }
 void TomEditor::timerCallback() {
+    for (auto* l : mixLeds) l->repaint();
     if ((int) proc.carts().size() != lastCarts || proc.padBank.load() != lastBank || proc.cartBank.load() != lastCartBank) refreshCarts();
     if (projLabel) projLabel->setText("Project: " + proc.projectName(), juce::dontSendNotification);
 }
@@ -204,6 +217,66 @@ juce::Component* TomEditor::makeKit() {
     }
     refreshCarts();
     return vp;
+}
+// a little lamp that lights while its sound plays
+struct ActLed : juce::Component {
+    std::function<bool()> on;
+    void paint(juce::Graphics& g) override { const bool o = on && on(); auto r = getLocalBounds().toFloat().reduced(1);
+        g.setColour(o ? juce::Colour(0xff7fe08a) : juce::Colour(0xff1a1d21)); g.fillRoundedRectangle(r, 2); }
+};
+juce::Component* TomEditor::makeMixer() {
+    // as on the Omega XR10: a strip per pad (1-8 the internal set, 9-16 the cartridge banks), then the FX mixer and main
+    auto* box = new juce::Component(); auto* vp = new juce::Viewport(); vp->setViewedComponent(box, true); vp->setScrollBarsShown(false, true);
+    const int W = 62, H = 380; box->setSize(16 * W + 3 * 74 + 20, H);
+    auto lbl = [&](const juce::String& t, juce::Rectangle<int> r, float fs = 11.f) { auto* l = new juce::Label({}, t); owned.add(l); l->setFont(juce::FontOptions(fs)); l->setJustificationType(juce::Justification::centred); l->setColour(juce::Label::textColourId, DIM); l->setBounds(r); box->addAndMakeVisible(l); return l; };
+    auto vslider = [&](const juce::String& id, juce::Rectangle<int> r) { auto* s = new juce::Slider(juce::Slider::LinearVertical, juce::Slider::TextBoxBelow); owned.add(s); s->setTextBoxStyle(juce::Slider::TextBoxBelow, false, 46, 18); s->setBounds(r); box->addAndMakeVisible(s); sAtt.add(new juce::AudioProcessorValueTreeState::SliderAttachment(proc.apvts, id, *s)); return s; };
+    auto rotary = [&](const juce::String& id, juce::Rectangle<int> r) { auto* s = new juce::Slider(juce::Slider::RotaryHorizontalVerticalDrag, juce::Slider::NoTextBox); owned.add(s); s->setBounds(r); box->addAndMakeVisible(s); sAtt.add(new juce::AudioProcessorValueTreeState::SliderAttachment(proc.apvts, id, *s)); return s; };
+    auto toggle = [&](const juce::String& id, const juce::String& t, juce::Rectangle<int> r, juce::Colour c) { auto* b = new juce::TextButton(t); owned.add(b); b->setClickingTogglesState(true); b->setColour(juce::TextButton::buttonOnColourId, c); b->setBounds(r); box->addAndMakeVisible(b); bAtt.add(new juce::AudioProcessorValueTreeState::ButtonAttachment(proc.apvts, id, *b)); };
+    for (int k = 0; k < 16; ++k) {
+        const int x = k * W + (k >= 8 ? 10 : 0);
+        lbl(k < 8 ? juce::String(k + 1) + " " + juce::String(juce::CharPointer_UTF8(rom::INTERNAL[k])) : "Cart " + juce::String(k - 7), {x, 2, W - 2, 16});
+        auto* led = new ActLed(); owned.add(led); mixLeds.add(led); led->setBounds(x + W / 2 - 14, 20, 28, 6); box->addAndMakeVisible(led);
+        led->on = [this, k] { return proc.isActive(k < 8 ? k : proc.cartBank.load() * 8 + (k - 8)); };
+        vslider(pid(k, "vol"), {x + 4, 30, W - 10, 150});
+        auto* pan = new juce::ComboBox(); owned.add(pan); pan->addItemList({"L", "C", "R"}, 1); pan->setBounds(x + 4, 186, W - 10, 22); box->addAndMakeVisible(pan);
+        cAtt.add(new juce::AudioProcessorValueTreeState::ComboBoxAttachment(proc.apvts, pid(k, "pan"), *pan));
+        lbl("REV7", {x, 212, W - 2, 14}); rotary(pid(k, "rs"), {x + 10, 226, W - 22, 36});
+        lbl("TC", {x, 264, W - 2, 14}); rotary(pid(k, "ts"), {x + 10, 278, W - 22, 36});
+        toggle(pid(k, "mute"), "M", {x + 3, 320, (W - 8) / 2, 24}, juce::Colour(0xffd04a3a)); toggle(pid(k, "solo"), "S", {x + 4 + (W - 8) / 2, 320, (W - 8) / 2, 24}, juce::Colour(0xffe8c020));
+    }
+    const int fx0 = 16 * W + 20;
+    lbl("FX MIXER", {fx0, 2, 148, 16}, 12.f);
+    lbl("REV7 send", {fx0, 20, 72, 14}); vslider("revSend", {fx0 + 8, 34, 58, 140}); lbl("REV7 return", {fx0, 180, 72, 14}); vslider("rv_level", {fx0 + 8, 194, 58, 120});
+    lbl("TC send", {fx0 + 74, 20, 72, 14}); vslider("tcSend", {fx0 + 82, 34, 58, 140}); lbl("TC return", {fx0 + 74, 180, 72, 14}); vslider("tc_level", {fx0 + 82, 194, 58, 120});
+    toggle("revOn", "REV7", {fx0 + 4, 320, 64, 24}, ACC); toggle("tcOn", "TC", {fx0 + 78, 320, 64, 24}, ACC);
+    lbl("MAIN", {fx0 + 150, 2, 72, 16}, 12.f); vslider("master", {fx0 + 158, 34, 58, 280});
+    lbl("Cart 1-8 strips are shared by every cartridge bank; the lamps show the bank picked for MIDI cart notes.", {0, 352, box->getWidth(), 18});
+    return vp;
+}
+juce::Component* TomEditor::makeRandom() {
+    auto* box = new juce::Component();
+    auto title = [&](const juce::String& t, int y) { auto* l = new juce::Label({}, t); owned.add(l); l->setFont(juce::FontOptions(15.f, juce::Font::bold)); l->setBounds(8, y, 400, 22); box->addAndMakeVisible(l); };
+    auto tick = [&](const juce::String& t, bool& v, int x, int y, int w) { auto* b = new juce::ToggleButton(t); owned.add(b); b->setToggleState(v, juce::dontSendNotification); b->onClick = [b, &v] { v = b->getToggleState(); }; b->setBounds(x, y, w, 24); box->addAndMakeVisible(b); };
+    title("Random kit", 6);
+    auto* scope = new juce::ComboBox(); owned.add(scope); scope->addItem("The bank on the pads", 1); scope->addItem("Every bank", 2); scope->setSelectedId(1, juce::dontSendNotification);
+    scope->onChange = [this, scope] { rndOpts.allBanks = scope->getSelectedId() == 2; }; scope->setBounds(8, 34, 220, 26); box->addAndMakeVisible(scope);
+    auto* roll = new juce::TextButton("Roll a random kit"); owned.add(roll); roll->setBounds(240, 34, 150, 26); box->addAndMakeVisible(roll);
+    roll->onClick = [this] { if (proc.carts().empty()) { say("Import cartridges first: the random kit picks ROM sounds"); return; } proc.randomKit(rndOpts); refreshCarts(); say("Random kit"); };
+    auto* undo = new juce::TextButton("Undo"); owned.add(undo); undo->setBounds(398, 34, 80, 26); box->addAndMakeVisible(undo);
+    undo->onClick = [this] { say(proc.undoKit() ? "Kit restored" : "Nothing to undo"); refreshCarts(); };
+    tick("Sounds (from every loaded cart)", rndOpts.sounds, 8, 68, 240); tick("Keep drum roles", rndOpts.roles, 250, 68, 150); tick("Tuning", rndOpts.tune, 410, 68, 90);
+    auto* sp = new juce::Slider(juce::Slider::LinearHorizontal, juce::Slider::TextBoxRight); owned.add(sp); sp->setRange(0, 15, 1); sp->setValue(rndOpts.spread, juce::dontSendNotification);
+    sp->onValueChange = [this, sp] { rndOpts.spread = (int) sp->getValue(); }; sp->setBounds(500, 68, 200, 24); box->addAndMakeVisible(sp);
+    tick("Levels", rndOpts.levels, 8, 96, 90); tick("Pan", rndOpts.pan, 100, 96, 80); tick("Reverse", rndOpts.rev, 182, 96, 100); tick("Sends", rndOpts.sends, 284, 96, 90);
+    title("Random effects", 140);
+    auto* fx = new juce::TextButton("Roll REV7 + TC 2290"); owned.add(fx); fx->setBounds(8, 168, 220, 26); box->addAndMakeVisible(fx);
+    fx->onClick = [this] { proc.randomFx(); say("Random effects"); };
+    auto* ufx = new juce::TextButton("Undo"); owned.add(ufx); ufx->setBounds(236, 168, 80, 26); box->addAndMakeVisible(ufx);
+    ufx->onClick = [this] { say(proc.undoFx() ? "Effects restored" : "Nothing to undo"); };
+    auto* note = new juce::Label({}, "Every sound is ROM data from your carts: the roll picks which cart sound each pad plays (with Keep drum roles, pad n takes pad n of some cart), "
+        "and its tuning (16 +/- the spread), level, pan and sends. The effects roll a REV7 program and TC 2290 settings in useful ranges. The RANDOM key under the panel rolls both."); owned.add(note);
+    note->setColour(juce::Label::textColourId, DIM); note->setJustificationType(juce::Justification::topLeft); note->setBounds(8, 206, 880, 60); box->addAndMakeVisible(note);
+    return box;
 }
 juce::Component* TomEditor::makeFx() {
     auto* box = new juce::Component(); auto* vp = new juce::Viewport(); vp->setViewedComponent(box, true); vp->setScrollBarsShown(true, false);

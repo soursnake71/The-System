@@ -86,6 +86,15 @@ public:
     std::atomic<double> position {0};                                      // ticks into the timeline
     juce::String reverseNote;                                               // shown by the editor
 
+    // ---- RANDOM: a kit rolled from the loaded carts' ROM sounds, and REV7 / TC 2290 settings (undo keeps one step) ----
+    struct RandomOpts { bool sounds = true, roles = true, tune = true, levels = true, pan = true, rev = false, sends = true, allBanks = false; int spread = 4; };
+    void randomKit(const RandomOpts& o);
+    void randomFx();
+    bool undoKit();
+    bool undoFx();
+    // the mixer: muted (or not soloed while something is) pads don't sound
+    bool isMuted(int inst) const;
+
     static juce::AudioProcessorValueTreeState::ParameterLayout layout();
     void applyRevPreset(int i);
     void applyTcPreset(int i);
@@ -134,6 +143,10 @@ private:
     std::vector<std::pair<int, Hit>> pendingHits;                         // (offset, hit) in this block
 
     EngineParams lastE; RevParams lastR; TcParams lastT; bool first = true;
+    struct Snapshot { std::vector<std::pair<juce::String, float>> values; std::map<int, juce::String> src; bool hasSrc = false, valid = false; };
+    Snapshot kitUndo, fxUndo;
+    Snapshot snapshot(const juce::StringArray& prefixes, bool withSources) const;
+    void restore(Snapshot& s);
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(TomProcessor)
 };
 

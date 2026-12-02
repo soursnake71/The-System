@@ -47,6 +47,9 @@ juce::AudioProcessorValueTreeState::ParameterLayout TomProcessor::layout() {
     F("tempo", "Tempo (own clock)", 40, 240, 120, 1, "BPM");
     B("followHost", "Follow host transport", true); B("notesOut", "MIDI notes out", true);
     B("bankCh", "Banks on MIDI channels", false);
+    // FX mixer: the master send into each unit (the returns are rv_level / tc_level)
+    F("revSend", "REV7 send (FX mixer)", 0, 1.5f, 1); F("tcSend", "TC send (FX mixer)", 0, 1.5f, 1);
+    for (int p = 0; p < 16; ++p) { const String n = p < 8 ? "Pad " + String(p + 1) : "Cart pad " + String(p - 7); B(pid(p, "mute"), n + " mute", false); B(pid(p, "solo"), n + " solo", false); }
     return {v.begin(), v.end()};
 }
 
@@ -322,7 +325,14 @@ Hit TomProcessor::makeHit(int inst, int l, int tn, int p, int r) const {
     h.rs = value(pid(pad, "rs")); h.ts = value(pid(pad, "ts"));
     return h;
 }
+bool TomProcessor::isMuted(int inst) const {
+    const int pp = paramPad(inst);
+    if (value(pid(pp, "mute")) > 0.5f) return true;
+    bool anySolo = false; for (int k = 0; k < 16 && !anySolo; ++k) anySolo = value(pid(k, "solo")) > 0.5f;
+    return anySolo && value(pid(pp, "solo")) <= 0.5f;
+}
 void TomProcessor::play(int inst, const Hit& h, int offset, juce::MidiBuffer& out) {
+    if (isMuted(inst)) return;
     pendingHits.push_back({offset, h});
     if (value("notesOut") > 0.5f) {
         // banks on channels: bank n goes out on channel n + 1
@@ -355,7 +365,7 @@ void TomProcessor::midiIn(const juce::MidiMessage& m, int offset, juce::MidiBuff
         else if (m.getControllerNumber() == 120 || m.getControllerNumber() == 123) { if (engine) engine->panic(); }
     }
 }
-static bool same(const EngineParams& a, const EngineParams& b) { return a.clock == b.clock && a.master == b.master && a.outFc == b.outFc && a.circuit == b.circuit && a.drive == b.drive && a.choke == b.choke && a.revOn == b.revOn && a.tcOn == b.tcOn; }
+static bool same(const EngineParams& a, const EngineParams& b) { return a.revSend == b.revSend && a.tcSend == b.tcSend && a.clock == b.clock && a.master == b.master && a.outFc == b.outFc && a.circuit == b.circuit && a.drive == b.drive && a.choke == b.choke && a.revOn == b.revOn && a.tcOn == b.tcOn; }
 static bool same(const RevParams& a, const RevParams& b) { return a.rt == b.rt && a.hf == b.hf && a.pre == b.pre && a.size == b.size && a.er == b.er && a.rev == b.rev && a.type == b.type && a.diff == b.diff && a.hpf == b.hpf && a.lpf == b.lpf && a.gate == b.gate && a.thr == b.thr && a.hold == b.hold && a.erScale == b.erScale && a.level == b.level; }
 static bool same(const TcParams& a, const TcParams& b) { return a.timeL == b.timeL && a.timeR == b.timeR && a.sync == b.sync && a.fb == b.fb && a.pp == b.pp && a.hicut == b.hicut && a.locut == b.locut && a.mdepth == b.mdepth && a.mrate == b.mrate && a.duck == b.duck && a.thr == b.thr && a.release == b.release && a.level == b.level && a.bpm == b.bpm; }
 
@@ -377,7 +387,7 @@ void TomProcessor::processBlock(juce::AudioBuffer<float>& buf, juce::MidiBuffer&
 
     // parameters -> engine
     EngineParams e; e.clock = value("clock"); e.master = value("master"); e.outFc = value("outFc"); e.circuit = value("circuit") > 0.5f; e.drive = value("drive");
-    e.choke = value("choke") > 0.5f; e.revOn = value("revOn") > 0.5f; e.tcOn = value("tcOn") > 0.5f;
+    e.choke = value("choke") > 0.5f; e.revOn = value("revOn") > 0.5f; e.tcOn = value("tcOn") > 0.5f; e.revSend = value("revSend"); e.tcSend = value("tcSend");
     RevParams r; r.rt = value("rv_rt"); r.hf = value("rv_hf"); r.pre = value("rv_pre"); r.size = value("rv_size"); r.er = value("rv_er"); r.rev = value("rv_rev");
     r.type = (int) value("rv_type"); r.diff = value("rv_diff"); r.hpf = value("rv_hpf"); r.lpf = value("rv_lpf"); r.gate = value("rv_gate") > 0.5f;
     r.thr = value("rv_thr"); r.hold = value("rv_hold"); r.erScale = value("rv_erScale"); r.level = value("rv_level");
@@ -438,6 +448,64 @@ void TomProcessor::processBlock(juce::AudioBuffer<float>& buf, juce::MidiBuffer&
     { uint32_t bits[8]; engine->active(bits); for (int k = 0; k < 8; ++k) activeBits[(size_t) k] = bits[k]; }
     midi.swapWith(out);
 }
+
+/* ---------------- random kit and effects ---------------- */
+TomProcessor::Snapshot TomProcessor::snapshot(const juce::StringArray& prefixes, bool withSources) const {
+    Snapshot s; s.valid = true;
+    for (auto* prm : getParameters()) if (auto* r = dynamic_cast<juce::RangedAudioParameter*>(prm)) {
+        for (auto& pre : prefixes) if (r->getParameterID().startsWith(pre)) { s.values.push_back({r->getParameterID(), r->convertFrom0to1(r->getValue())}); break; }
+    }
+    if (withSources) { s.src = srcMap; s.hasSrc = true; }
+    return s;
+}
+void TomProcessor::restore(Snapshot& s) {
+    if (!s.valid) return;
+    for (auto& [id, v] : s.values) setValue(id, v);
+    if (s.hasSrc) { srcMap = s.src; assignSounds(); }
+    s.valid = false;
+}
+void TomProcessor::randomKit(const RandomOpts& o) {
+    if (cartList.empty()) return;
+    kitUndo = snapshot({"p1_", "p2_", "p3_", "p4_", "p5_", "p6_", "p7_", "p8_", "p9_", "p10_", "p11_", "p12_", "p13_", "p14_", "p15_", "p16_"}, true);
+    juce::Random rnd;
+    auto ri = [&](int a, int b) { return a + rnd.nextInt(b - a + 1); };
+    // every ROM sound of every loaded cart, with its pad number
+    struct S { juce::String id; int k; }; std::vector<S> all;
+    for (auto& c : cartList) for (size_t k = 0; k < c.sounds.size(); ++k) all.push_back({juce::String(c.id) + "/" + juce::String((int) k), (int) k});
+    std::vector<int> banks; if (o.allBanks) for (int b = 0; b < numBanks(); ++b) banks.push_back(b); else banks.push_back(padBank.load());
+    for (int b : banks) for (int k = 0; k < 8; ++k) {
+        const int i = b * 8 + k;
+        if (o.sounds && !all.empty()) {
+            std::vector<const S*> same; for (auto& x : all) if (x.k == k) same.push_back(&x);
+            srcMap[i] = o.roles && !same.empty() ? same[(size_t) rnd.nextInt((int) same.size())]->id : all[(size_t) rnd.nextInt((int) all.size())].id;
+        }
+    }
+    // the kit parameters: pads 1-8 for the internal bank, 9-16 for the cartridge banks
+    std::vector<int> pads; for (int b : banks) for (int k = 0; k < 8; ++k) { const int pp = paramPad(b * 8 + k); if (std::find(pads.begin(), pads.end(), pp) == pads.end()) pads.push_back(pp); }
+    for (int pp : pads) {
+        if (o.tune) setValue(pid(pp, "tune"), (float) juce::jlimit(0, 31, 16 + ri(-o.spread, o.spread)));
+        if (o.levels) setValue(pid(pp, "vol"), (float) ri(4, 7));
+        if (o.pan) setValue(pid(pp, "pan"), rnd.nextBool() ? 1.f : (rnd.nextBool() ? 0.f : 2.f));
+        if (o.rev) setValue(pid(pp, "rev"), rnd.nextFloat() < 0.15f ? 1.f : 0.f);
+        if (o.sends) { setValue(pid(pp, "rs"), rnd.nextFloat() < 0.6f ? rnd.nextFloat() * 0.45f : 0.f); setValue(pid(pp, "ts"), rnd.nextFloat() < 0.3f ? rnd.nextFloat() * 0.4f : 0.f); }
+    }
+    assignSounds();
+}
+void TomProcessor::randomFx() {
+    fxUndo = snapshot({"rv_", "tc_", "revOn", "tcOn"}, false);
+    juce::Random rnd; auto rr = [&](double a, double b) { return (float) (a + rnd.nextDouble() * (b - a)); };
+    const int type = rnd.nextInt(6); const bool gate = type == ER_GATE || (type != ER_REVERSE && rnd.nextFloat() < 0.1f);
+    setValue("rv_type", (float) type); setValue("rv_gate", gate ? 1.f : 0.f);
+    setValue("rv_rt", rr(type == ER_ROOM ? 0.4 : 0.8, type == ER_HALL ? 5 : 3)); setValue("rv_hf", rr(0.35, 0.9)); setValue("rv_pre", rr(0, 60)); setValue("rv_size", rr(0.5, 2));
+    setValue("rv_er", rr(0.2, 1)); setValue("rv_rev", rr(type == ER_REVERSE ? 0.05 : 0.4, 0.95)); setValue("rv_diff", rr(0.55, 0.8)); setValue("rv_hpf", rr(40, 200)); setValue("rv_lpf", rr(5000, 12000));
+    setValue("rv_thr", rr(-40, -24)); setValue("rv_hold", rr(100, 350)); setValue("rv_erScale", type == ER_REVERSE ? rr(3, 7) : rr(0.6, 1.6)); setValue("rv_level", rr(0.5, 0.9));
+    setValue("tc_sync", rnd.nextFloat() < 0.7f ? (float) (1 + rnd.nextInt(8)) : 0.f); setValue("tc_timeL", rr(20, 700)); setValue("tc_timeR", rr(20, 900));
+    setValue("tc_fb", rr(0.1, 0.7)); setValue("tc_pp", rnd.nextFloat() < 0.4f ? 1.f : 0.f); setValue("tc_hicut", rr(2500, 9000)); setValue("tc_locut", rr(60, 400));
+    setValue("tc_mdepth", rr(0, 3)); setValue("tc_mrate", rr(0.1, 1.5)); setValue("tc_duck", rr(0, 0.9)); setValue("tc_thr", rr(-36, -18)); setValue("tc_release", rr(100, 800)); setValue("tc_level", rr(0.35, 0.75));
+    setValue("revOn", 1); setValue("tcOn", rnd.nextFloat() < 0.85f ? 1.f : 0.f);
+}
+bool TomProcessor::undoKit() { if (!kitUndo.valid) return false; restore(kitUndo); return true; }
+bool TomProcessor::undoFx() { if (!fxUndo.valid) return false; restore(fxUndo); return true; }
 
 /* ---------------- state ---------------- */
 void TomProcessor::getStateInformation(juce::MemoryBlock& dest) {

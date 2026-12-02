@@ -3,6 +3,7 @@
 // pattern sequencer on its own clock and against a host transport, and round-trip the state (ROMs included).
 // Writes <outdir>/tom_state.bin for the VST3 host test.
 #include "TomPlugin.h"
+#include "TomEditor.h"
 #include <cstdio>
 
 using namespace tom;
@@ -70,6 +71,16 @@ int main(int argc, char** argv) {
     FakeHost host; host.playing = true; host.bpm = 112; p->setPlayHead(&host); p->setValue("seqMode", 2); p->setValue("song", 0);
     ok &= run(*p, 3.0, {}, "song 0 following the host at 112 BPM", &host, &outs); ok &= outs > 10;
     p->setPlayHead(nullptr); p->setValue("seqMode", 0);
+    // random kit / effects, undo, and the mixer's mute
+    { TomProcessor::RandomOpts o; const int i0 = p->padBank.load() * 8; const auto before = p->instSource(i0); p->randomKit(o); const auto rolled = p->instSource(i0); const bool undone = p->undoKit() && p->instSource(i0) == before;
+      std::printf("  random kit: pad 1 -> %s, undo %s\n", rolled.toRawUTF8(), undone ? "restores it" : "FAILED"); ok &= rolled.isNotEmpty() && undone;
+      const float rt = p->value("rv_rt"); p->randomFx(); const float rt2 = p->value("rv_rt"); const bool fu = p->undoFx() && std::abs(p->value("rv_rt") - rt) < 0.01f;
+      std::printf("  random effects: REV7 time %.2f -> %.2f, undo %s\n", rt, rt2, fu ? "restores it" : "FAILED"); ok &= fu;
+      p->setValue("p2_mute", 1); juce::AudioBuffer<float> bb(2, 2048); bb.clear(); juce::MidiBuffer mm; mm.addEvent(juce::MidiMessage::noteOn(10, 38, (juce::uint8) 120), 0); p->processBlock(bb, mm);
+      int outs = 0; for (const auto meta : mm) if (meta.getMessage().isNoteOn()) outs++;
+      const bool silent = !p->isActive(1) && outs == 0; std::printf("  snare muted in the mixer -> not played: %s\n", silent ? "yes" : "NO"); ok &= silent; p->setValue("p2_mute", 0);
+      p->setValue("p6_solo", 1); juce::MidiBuffer m2; m2.addEvent(juce::MidiMessage::noteOn(10, 36, (juce::uint8) 120), 0); m2.addEvent(juce::MidiMessage::noteOn(10, 42, (juce::uint8) 120), 0); bb.clear(); p->processBlock(bb, m2);
+      const bool solo = !p->isActive(0) && p->isActive(5); std::printf("  closed hat soloed -> only it plays: %s\n", solo ? "yes" : "NO"); ok &= solo; p->setValue("p6_solo", 0); }
     // REV7 / TC presets
     p->applyRevPreset(6); p->applyTcPreset(2); ok &= run(*p, 2.0, {38, 39}, "gate reverb + ping-pong delay");
     if (wav.getFileName() != "none") {
@@ -94,6 +105,17 @@ int main(int argc, char** argv) {
         juce::File png = out.getChildFile("tom_editor.png"); png.deleteFile();
         if (auto os = png.createOutputStream()) { juce::PNGImageFormat f; f.writeImageToStream(img, *os); }
         std::printf("  editor %dx%d drawn to %s\n", ed->getWidth(), ed->getHeight(), png.getFullPathName().toRawUTF8());
+        // the other pages, and the ZOOM lens open on the pads
+        std::function<juce::Component*(juce::Component*, std::function<bool(juce::Component*)>)> find = [&](juce::Component* c, std::function<bool(juce::Component*)> f) -> juce::Component* {
+            if (f(c)) return c; for (auto* k : c->getChildren()) if (auto* r = find(k, f)) return r; return nullptr; };
+        auto shot = [&](const char* name) { for (int k = 0; k < 3; ++k) juce::MessageManager::getInstance()->runDispatchLoopUntil(40);
+            auto im = ed->createComponentSnapshot(ed->getLocalBounds(), true, 1.0f); juce::File f = out.getChildFile(name); f.deleteFile();
+            if (auto os = f.createOutputStream()) { juce::PNGImageFormat fmt; fmt.writeImageToStream(im, *os); } };
+        if (auto* tc = dynamic_cast<juce::TabbedComponent*>(find(ed, [](juce::Component* c) { return dynamic_cast<juce::TabbedComponent*>(c) != nullptr; }))) {
+            tc->setCurrentTabIndex(1); shot("tom_mixer.png"); tc->setCurrentTabIndex(3); shot("tom_random.png"); tc->setCurrentTabIndex(0); }
+        if (auto* lp = dynamic_cast<omega::Loupe*>(find(ed, [](juce::Component* c) { return dynamic_cast<omega::Loupe*>(c) != nullptr; }))) {
+            lp->setActive(true); lp->openAt({268.f / 600.f * ed->getWidth(), 262.f / 331.f * ed->getWidth() * 331.f / 600.f}); shot("tom_zoom.png"); lp->setActive(false);
+            std::printf("  ZOOM lens drawn (tom_zoom.png)\n"); }
         delete ed;
     }
     std::puts(ok ? "PASS" : "FAIL");

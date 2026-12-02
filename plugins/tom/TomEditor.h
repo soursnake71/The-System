@@ -5,6 +5,7 @@
 #include <juce_gui_basics/juce_gui_basics.h>
 #include <juce_audio_processors/juce_audio_processors.h>
 #include "TomPlugin.h"
+#include "../common/Loupe.h"
 
 namespace tom {
 
@@ -43,6 +44,11 @@ private:
     Faceplate face;
     juce::TabbedComponent tabs {juce::TabbedButtonBar::TabsAtTop};
     juce::Label status;
+    juce::Component content;                       // everything the ZOOM lens magnifies
+    omega::Loupe loupe;
+    juce::TextButton zoomBtn {"ZOOM"}, diceBtn {"RANDOM"};
+    TomProcessor::RandomOpts rndOpts;
+    juce::Array<juce::Component*> mixLeds;
     std::unique_ptr<juce::FileChooser> chooser;
     juce::OwnedArray<juce::Component> owned;
     juce::OwnedArray<juce::AudioProcessorValueTreeState::SliderAttachment> sAtt;
@@ -50,7 +56,7 @@ private:
     juce::OwnedArray<juce::AudioProcessorValueTreeState::ComboBoxAttachment> cAtt;
     std::array<juce::ComboBox*, 16> soundBoxes {};
     juce::ComboBox* cartBox = nullptr; juce::ListBox* cartList = nullptr; juce::Label* projLabel = nullptr;
-    juce::Component* makeKit(); juce::Component* makeFx(); juce::Component* makeSeq(); juce::Component* makeCarts();
+    juce::Component* makeKit(); juce::Component* makeMixer(); juce::Component* makeRandom(); juce::Component* makeFx(); juce::Component* makeSeq(); juce::Component* makeCarts();
     juce::Slider* knob(juce::Component& parent, const juce::String& id, const juce::String& label, juce::Rectangle<int> r);
     void fillSoundBox(juce::ComboBox& b, int inst);
     void importDialog(); void saveBytes(const juce::MemoryBlock& mb, const juce::String& name);
