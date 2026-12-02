@@ -1155,8 +1155,9 @@ $('#hTempo').onchange = e => setTempo(+e.target.value);
 window.TOMAPP = {get PJ(){ return PJ; }, onMidi, seq, UI, timeline, padHit};
 buildFP(); render();
 // ZOOM: the same magnifier as the other Omega apps (loupe.js): tap the faceplate or a page to see it 3x and use it there
-if (window.OmegaLoupe) OmegaLoupe.attach({button:$('#bZoom'), root:$('#fp'), avoid:document.querySelector('header'),
-  pick:e => $('#fp').contains(e.target) ? $('#fp') : $('#panel').contains(e.target) ? $('#panel') : null});
+// everything under the top bar can be magnified: the faceplate, the big pads, the tabs and the open page
+if (window.OmegaLoupe) OmegaLoupe.attach({button:$('#bZoom'), root:document.querySelector('main'), avoid:document.querySelector('header'),
+  pick:e => document.querySelector('main').contains(e.target) ? document.querySelector('main') : null});
 (async () => { const files = await TOMROM.load(); if (files) try { FILES = files; await rebuild(false); } catch(e){} if (!ROM.carts.length) $('#romgate').classList.add('show'); })();
 if ('serviceWorker' in navigator && !window.AndroidTom) navigator.serviceWorker.register('sw.js').catch(() => {});
 })();
