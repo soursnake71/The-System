@@ -186,8 +186,10 @@ juce::Component* TomEditor::makeKit() {
             for (auto& c : proc.carts()) for (size_t s = 0; s < c.sounds.size(); ++s, ++k) if (k == id) src = juce::String(c.id) + "/" + juce::String((int) s);
             proc.setPadSource(i, src); proc.hitPad(i); };
         auto add = [&](const char* what, int x, int w) { auto* s = new juce::Slider(juce::Slider::LinearHorizontal, juce::Slider::TextBoxLeft); owned.add(s);
-            s->setTextBoxStyle(juce::Slider::TextBoxLeft, false, 34, 20); s->setBounds(x, y, w, 24); box->addAndMakeVisible(s);
-            sAtt.add(new juce::AudioProcessorValueTreeState::SliderAttachment(proc.apvts, pid(i, what), *s)); };
+            const bool send = what[0] == 'r' || what[0] == 't' && what[1] == 's';
+            s->setTextBoxStyle(juce::Slider::TextBoxLeft, false, send ? 42 : 34, 20); s->setBounds(x, y, w, 24); box->addAndMakeVisible(s);
+            sAtt.add(new juce::AudioProcessorValueTreeState::SliderAttachment(proc.apvts, pid(i, what), *s));
+            if (send) s->setNumDecimalPlacesToDisplay(2); };
         add("tune", 286, 150); add("vol", 440, 110);
         auto* pan = new juce::ComboBox(); owned.add(pan); pan->addItemList({"L", "C", "R"}, 1); pan->setBounds(554, y, 52, 24); box->addAndMakeVisible(pan);
         cAtt.add(new juce::AudioProcessorValueTreeState::ComboBoxAttachment(proc.apvts, pid(i, "pan"), *pan));

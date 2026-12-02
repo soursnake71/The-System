@@ -12,7 +12,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout TomProcessor::layout() {
     std::vector<std::unique_ptr<RangedAudioParameter>> v;
     auto F = [&](const String& id, const String& name, float lo, float hi, float def, float skew = 1, const String& unit = {}) {
         NormalisableRange<float> r(lo, hi); r.setSkewForCentre(skew == 1 ? (lo + hi) / 2 : skew);
-        v.push_back(std::make_unique<AudioParameterFloat>(ParameterID(id, 1), name, r, def, AudioParameterFloatAttributes().withLabel(unit))); };
+        v.push_back(std::make_unique<AudioParameterFloat>(ParameterID(id, 1), name, r, def, AudioParameterFloatAttributes().withLabel(unit).withStringFromValueFunction([](float x, int) { return String(x, std::abs(x) >= 100 ? 0 : 2); }))); };
     auto B = [&](const String& id, const String& name, bool def) { v.push_back(std::make_unique<AudioParameterBool>(ParameterID(id, 1), name, def)); };
     auto I = [&](const String& id, const String& name, int lo, int hi, int def) { v.push_back(std::make_unique<AudioParameterInt>(ParameterID(id, 1), name, lo, hi, def)); };
     auto C = [&](const String& id, const String& name, const StringArray& c, int def) { v.push_back(std::make_unique<AudioParameterChoice>(ParameterID(id, 1), name, c, def)); };
@@ -173,6 +173,18 @@ juce::String TomProcessor::importFiles(const juce::Array<juce::File>& list) {
         } else if (auto s = f.createInputStream()) takeBytes(f.getFileName(), *s);
     }
     rebuildCarts();
+    // keep only the files that give a cartridge (a zip often holds the same carts twice: TOM16.bin and the single images)
+    for (auto it = files.begin(); it != files.end();) {
+        const juce::String k(it->first), b = k.fromLastOccurrenceOf("/", false, false).upToLastOccurrenceOf(".", false, false).toLowerCase();
+        bool used = false;
+        for (auto& c : cartList) {
+            const juce::String id(c.id);
+            if (id == k || id.startsWith(k + "#")) used = true;
+            else if (id.startsWith("pair:") && b.startsWith(id.substring(5))) used = true;
+            else if (c.raw) for (auto& s : c.sounds) if (juce::String(s.name).toLowerCase() == b) used = true;
+        }
+        it = used ? std::next(it) : files.erase(it);
+    }
     juce::String msg;
     const int added = (int) cartList.size() - (int) before;
     if (added > 0) msg << added << " cartridge" << (added > 1 ? "s" : "") << " added";

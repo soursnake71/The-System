@@ -70,6 +70,15 @@ int main(int argc, char** argv) {
     std::printf("  state %d bytes -> %d carts, pad 1 %s\n", (int) st.getSize(), (int) q->carts().size(), q->padName(0).toRawUTF8());
     ok &= q->carts().size() == p->carts().size() && q->padName(0) == p->padName(0);
     ok &= run(*q, 1.0, {36, 38}, "restored processor plays");
+    // the window, drawn off-screen
+    if (auto* ed = q->createEditor()) {
+        for (int k = 0; k < 4; ++k) juce::MessageManager::getInstance()->runDispatchLoopUntil(50);
+        auto img = ed->createComponentSnapshot(ed->getLocalBounds(), true, 1.0f);
+        juce::File png = out.getChildFile("tom_editor.png"); png.deleteFile();
+        if (auto os = png.createOutputStream()) { juce::PNGImageFormat f; f.writeImageToStream(img, *os); }
+        std::printf("  editor %dx%d drawn to %s\n", ed->getWidth(), ed->getHeight(), png.getFullPathName().toRawUTF8());
+        delete ed;
+    }
     std::puts(ok ? "PASS" : "FAIL");
     return ok ? 0 : 1;
 }

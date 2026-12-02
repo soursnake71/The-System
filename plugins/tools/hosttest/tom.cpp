@@ -17,7 +17,10 @@ int main(int argc, char** argv) {
     inst->enableAllBuses(); inst->prepareToPlay(sr, block);
     std::printf("%s | %s | params %d | programs %d | out %d | midi in %d out %d\n", found[0]->name.toRawUTF8(), found[0]->isInstrument ? "instrument" : "effect",
                 (int) inst->getParameters().size(), inst->getNumPrograms(), inst->getTotalNumOutputChannels(), (int) inst->acceptsMidi(), (int) inst->producesMidi());
-    juce::MemoryBlock st; juce::File(juce::String::fromUTF8(argv[2])).loadFileAsData(st);
+    // tom_state.bin is the plugin's own state; a host keeps it as the VST3 component state, so wrap it the same way
+    juce::MemoryBlock raw; juce::File(juce::String::fromUTF8(argv[2])).loadFileAsData(raw);
+    juce::XmlElement wrap("VST3PluginState"); wrap.createNewChildElement("IComponent")->addTextElement(raw.toBase64Encoding());
+    juce::MemoryBlock st; juce::AudioProcessor::copyXmlToBinary(wrap, st);
     inst->setStateInformation(st.getData(), (int) st.getSize());
     bool ok = true;
     auto run = [&](std::vector<int> notes, const char* tag, bool expectSound) {
