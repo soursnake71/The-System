@@ -1,5 +1,13 @@
 # Notes for Claude
 
+## Every Omega app and plugin
+- **Faceplates are always straight.** Whenever a faceplate / panel photo is sideways, rotated, tilted or shot at an
+  angle (keystoned), fix it without being asked: find the housing's four edges (fit a line to each side of the
+  outline, intersect them), perspective-warp it to a true rectangle cropped to the housing, and map every hotspot,
+  LED, display and knob position through the same homography (see `warp()` in `tom/app.js` and
+  `Faceplate::warp` in `plugins/tom/TomEditor.h`). Check the result by eye before shipping it.
+- The user's phone is a Samsung Galaxy S23: nothing scrolls (see the TOM rule below, it applies to every app).
+
 ## TOM 420 (`tom/`, `plugins/tom/`, the `tom` Android flavor)
 - Every build is delivered as the full package: **APK, VST3 (Windows / Mac / Linux), Windows installer, source code**.
   `.github/workflows/tom-release.yml` builds them all and attaches them to the `tom-latest` release, together with
