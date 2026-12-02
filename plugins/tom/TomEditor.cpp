@@ -253,7 +253,7 @@ juce::Component* TomEditor::makeMixer() {
         lbl(k < 8 ? juce::String(k + 1) + " " + juce::String(juce::CharPointer_UTF8(rom::INTERNAL[k])) : "Cart " + juce::String(k - 7), {x, 2, W - 2, 16});
         auto* led = new ActLed(); owned.add(led); mixLeds.add(led); led->setBounds(x + W / 2 - 14, 20, 28, 6); box->addAndMakeVisible(led);
         led->on = [this, k] { return proc.isActive(k < 8 ? k : proc.cartBank.load() * 8 + (k - 8)); };
-        vslider(pid(k, "vol"), {x + 4, 30, W - 10, 150});
+        vslider(pid(k, "mix"), {x + 4, 30, W - 10, 150});            // the channel fader
         auto* pan = new juce::ComboBox(); owned.add(pan); pan->addItemList({"L", "C", "R"}, 1); pan->setBounds(x + 4, 186, W - 10, 22); box->addAndMakeVisible(pan);
         cAtt.add(new juce::AudioProcessorValueTreeState::ComboBoxAttachment(proc.apvts, pid(k, "pan"), *pan));
         lbl("REV7", {x, 212, W - 2, 14}); rotary(pid(k, "rs"), {x + 10, 226, W - 22, 36});

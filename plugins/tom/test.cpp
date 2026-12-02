@@ -30,6 +30,7 @@ int main(int argc, char** argv) {
         else if (k == "tc.pp") tp.pp = b; else if (k == "tc.hicut") tp.hicut = d; else if (k == "tc.locut") tp.locut = d; else if (k == "tc.mdepth") tp.mdepth = d;
         else if (k == "tc.mrate") tp.mrate = d; else if (k == "tc.duck") tp.duck = d; else if (k == "tc.thr") tp.thr = d; else if (k == "tc.release") tp.release = d;
         else if (k == "tc.level") tp.level = d; else if (k == "tc.bpm") tp.bpm = d;
+        else if (k.rfind("mix.", 0) == 0) eng.setGain(std::atoi(k.c_str() + 4), (float) d);
     }
     eng.setParams(ep); eng.setRev(rp); eng.setTc(tp);
     std::multimap<long, tom::Hit> hits; std::ifstream hf(argv[3]); std::string line;

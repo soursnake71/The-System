@@ -141,13 +141,14 @@ class TomProcessor extends AudioWorkletProcessor {
     this.outL = new Biquad(); this.outR = new Biquad(); this.dcL = 0; this.dcR = 0; this.dxL = 0; this.dxR = 0;
     this.rev = new Rev7(sampleRate); this.tc = new TC2290(sampleRate); this.tmp = new Float32Array(2); this.tmp2 = new Float32Array(2);
     this.setP({}); this.meter = 0; this.peak = [0, 0]; this.active = 0; this.ipk = {};
+    this.ig = new Float32Array(256).fill(1);              // mixer: each sound's channel fader, applied live
     if (po.sounds) po.sounds.forEach((b, i) => { if (b) this.snd[i] = b; });
     if (po.params) this.params(po.params);
     if (po.events) { this.queue = po.events.slice().sort((a, b) => a.f - b.f); }
     this.port.onmessage = e => this.msg(e.data);
   }
   setP(p){ Object.assign(this.P, p); this.outL.lp(this.P.outFc, 0.65, this.sr); this.outR.lp(this.P.outFc, 0.65, this.sr); this.dcA = Math.exp(-2 * Math.PI * 8 / this.sr); }
-  params(m){ if (m.engine) this.setP(m.engine); if (m.rev) this.rev.set(m.rev); if (m.tc) this.tc.set(m.tc); }
+  params(m){ if (m.engine) this.setP(m.engine); if (m.rev) this.rev.set(m.rev); if (m.tc) this.tc.set(m.tc); if (m.mix) for (let i = 0; i < 256; i++) this.ig[i] = m.mix[i] == null ? 1 : m.mix[i]; }
   msg(m){
     switch (m.type){
       case 'snd': this.snd[m.i] = m.bytes; break;
@@ -194,6 +195,7 @@ class TomProcessor extends AudioWorkletProcessor {
         v.pos = p1;
         let y = v.y1; v.y1 = v.hold + cur;
         if (v.fade){ v.fg -= fadeStep; if (v.fg <= 0){ this.voices.splice(vi, 1); continue; } y *= v.fg; }
+        y *= this.ig[v.i];                                   // the mixer fader (post-fader sends)
         if (v.done > 2){ this.voices.splice(vi, 1); continue; }
         { const a = Math.abs(y) * (v.gl + v.gr); if (a > (this.ipk[v.i] || 0)) this.ipk[v.i] = a; }
         bl += y * v.gl; br += y * v.gr; const m = y * (v.gl + v.gr) * 0.5; sr_ += m * v.rs; st_ += m * v.ts;

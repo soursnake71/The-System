@@ -183,6 +183,9 @@ public:
     const RevParams& revParams() const { return rev.params(); }
     const TcParams& tcParams() const { return tc.params(); }
     void panic() { voices.clear(); }
+    // mixer: each sound's channel fader, applied live to what is sounding (post-fader sends)
+    void setGain(int i, float g) { if (i >= 0 && i < MAX_SOUNDS) gains[(size_t) i] = g; }
+    float gain(int i) const { return gains[(size_t) std::clamp(i, 0, MAX_SOUNDS - 1)]; }
     // sounding instruments as 8 x 32 bits
     void active(uint32_t bits[8]) const { for (int k = 0; k < 8; ++k) bits[k] = 0; for (auto& v : voices) if (!v.fade) bits[v.i >> 5] |= 1u << (v.i & 31); }
 
@@ -217,6 +220,7 @@ public:
                 v.pos = p1;
                 double y = v.y1; v.y1 = v.hold + cur;
                 if (v.fade) { v.fg -= fadeStep; if (v.fg <= 0) { voices.erase(voices.begin() + vi); continue; } y *= v.fg; }
+                y *= gains[(size_t) v.i];
                 if (v.done > 2) { voices.erase(voices.begin() + vi); continue; }
                 bl += y * v.gl; br += y * v.gr; const double m = y * (v.gl + v.gr) * 0.5; sr_ += m * v.rs; st_ += m * v.ts;
             }
@@ -239,6 +243,7 @@ public:
 private:
     struct Voice { int i = 0; const std::vector<uint8_t>* data = nullptr; int n = 0; double pos = -1, inc = 1; bool rev = false; double hold = 0, y1 = 0, gl = 0, gr = 0, rs = 0, ts = 0; int fade = 0; double fg = 1; int done = 0; };
     double sr; EngineParams P; std::vector<std::vector<uint8_t>> snd; std::vector<Voice> voices;
+    std::array<float, MAX_SOUNDS> gains = [] { std::array<float, MAX_SOUNDS> g{}; g.fill(1.f); return g; }();
     Biquad outL, outR; double dcA = 0, dcL = 0, dcR = 0, dxL = 0, dxR = 0;
     Rev7 rev; TC2290 tc;
 };

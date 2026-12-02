@@ -144,6 +144,7 @@ private:
     std::vector<std::pair<int, Hit>> pendingHits;                         // (offset, hit) in this block
 
     EngineParams lastE; RevParams lastR; TcParams lastT; bool first = true;
+    std::array<float, 16> lastMix {};
     struct Snapshot { std::vector<std::pair<juce::String, float>> values; std::map<int, juce::String> src; bool hasSrc = false, valid = false; };
     Snapshot kitUndo, fxUndo;
     Snapshot snapshot(const juce::StringArray& prefixes, bool withSources) const;

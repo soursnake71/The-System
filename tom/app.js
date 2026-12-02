@@ -176,7 +176,9 @@ document.addEventListener('drop', e => { e.preventDefault(); const l = [...(e.da
 
 /* ---------------- audio ---------------- */
 let ctx = null, node = null, meterMask = 0;
-function engineMsg(){ return {type:'params', engine:{...PJ.engine, choke:PJ.engine.choke, stack:true, revOn:PJ.fx.revOn, tcOn:PJ.fx.tcOn}, rev:PJ.fx.rev, tc:{...PJ.fx.tc, bpm:PJ.tempo}}; }
+// the mixer's channel faders: one gain per sound (bank * 8 + pad), 1 = unity; applied live in the engine
+function mixGains(){ const g = new Array(256).fill(1); PJ.kit.forEach((k, i) => { if (k && k.mix != null && i < 256) g[i] = k.mix; }); return g; }
+function engineMsg(){ return {type:'params', engine:{...PJ.engine, choke:PJ.engine.choke, stack:true, revOn:PJ.fx.revOn, tcOn:PJ.fx.tcOn}, rev:PJ.fx.rev, tc:{...PJ.fx.tc, bpm:PJ.tempo}, mix:mixGains()}; }
 const pushParams = () => { if (node) node.port.postMessage(engineMsg()); save(); };
 async function ensureAudio(){
   if (ctx){ if (ctx.state !== 'running') await ctx.resume(); return; }
@@ -980,11 +982,14 @@ function panelMixer(P){
   const vfader = (val, min, max, step, onch) => h('input', {type:'range', min, max, step, value:val, className:'vf', on:{input:e => onch(+e.target.value)}});
   for (let k = 0; k < 8; k++){
     const i = b * 8 + k, e = kitOf(i);
-    const lv = h('span', {className:'v'}, String(e.vol));
+    const db = g => g <= 0.001 ? '-inf' : (20 * Math.log10(g) >= 0 ? '+' : '') + (20 * Math.log10(g)).toFixed(1);
+    const lv = h('span', {className:'v'}, db(e.mix ?? 1));
     strips.append(h('div', {className:'strip' + (muted(i) ? ' off' : '')},
       h('div', {className:'nm', title:slotLabel(i), on:{click:() => { ensureAudio(); playNow(i); }}}, (k + 1) + ' ' + slotLabel(i)),
       h('div', {className:'mt'}, h('i', {id:'mt' + i})),
-      vfader(e.vol, 0, 7, 1, v => { e.vol = v; lv.textContent = v; save(); }), lv,
+      // the channel fader (dB): everything this sound plays, live; the TOM's own 8-step level is under it
+      vfader(e.mix ?? 1, 0, 1.5, 0.01, v => { e.mix = v; lv.textContent = db(v); pushParams(); }), lv,
+      h('label', {}, 'TOM level', sel([0, 1, 2, 3, 4, 5, 6, 7], e.vol, v => { e.vol = +v; save(); })),
       sel([[0, 'L'], [1, 'C'], [2, 'R']], e.pan, v => { e.pan = +v; save(); }),
       h('label', {}, 'REV7', h('input', {type:'range', min:0, max:1, step:0.01, value:e.rs, on:{input:ev => { e.rs = +ev.target.value; save(); }}})),
       h('label', {}, 'TC', h('input', {type:'range', min:0, max:1, step:0.01, value:e.ts, on:{input:ev => { e.ts = +ev.target.value; save(); }}})),
@@ -1007,7 +1012,7 @@ function panelMixer(P){
     h('div', {className:'mt'}, h('i', {id:'mtL'})), h('div', {className:'mt'}, h('i', {id:'mtR'})),
     h('label', {}, 'Volume', vfader(E.master, 0, 1, 0.01, v => { E.master = v; upd(); knobDraw(); }))));
   P.append(strips);
-  P.append(h('p', {className:'muted'}, 'Level is the TOM\'s own 8-step volume (the firmware level table). Pan is the TOM\'s L / C / R. M mutes a sound, S solos it (the metronome always plays). The FX mixer sets how much of all the sends reaches each unit and how much of each comes back.'));
+  P.append(h('p', {className:'muted'}, 'Each fader is that sound\'s channel fader: it sets the volume of everything the sound plays (pads, patterns, songs, MIDI), live, and its effect sends follow it. TOM level is the TOM\'s own 8-step volume (the firmware level table), used when you play a pad. Pan is the TOM\'s L / C / R. M mutes a sound, S solos it (the metronome always plays). The FX mixer sets how much of all the sends reaches each unit and how much of each comes back.'));
 }
 function mixMeters(){
   const pk = UI.ipk || {}, hold = UI.mhold || (UI.mhold = {});

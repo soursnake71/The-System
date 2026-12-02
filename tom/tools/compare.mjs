@@ -28,14 +28,15 @@ function renderJS(engine, rev, tc, hits){
   g.AudioWorkletProcessor = class { constructor(){ this.port = {postMessage(){}, onmessage:null}; } };
   g.registerProcessor = (n, c) => { g.Proc = c; };
   vm.createContext(g); vm.runInContext(fs.readFileSync(path.join(here, '..', 'worklet.js'), 'utf8'), g);
-  const p = new g.Proc({processorOptions:{sounds, params:{engine, rev, tc}, events:hits.map(h => ({f:h.f, i:h.i, l:h.l, tn:h.tn, p:h.p, r:h.r, rs:h.rs, ts:h.ts}))}});
+  const p = new g.Proc({processorOptions:{sounds, params:{engine, rev, tc, mix:engine.mix}, events:hits.map(h => ({f:h.f, i:h.i, l:h.l, tn:h.tn, p:h.p, r:h.r, rs:h.rs, ts:h.ts}))}});
   const L = new Float32Array(FRAMES), R = new Float32Array(FRAMES), B = 128;
   for (let f = 0; f < FRAMES; f += B){ g.currentFrame = f; const l = new Float32Array(B), r = new Float32Array(B); p.process([], [[l, r]]); L.set(l.subarray(0, Math.min(B, FRAMES - f)), f); R.set(r.subarray(0, Math.min(B, FRAMES - f)), f); }
   return [L, R];
 }
 function renderCpp(engine, rev, tc, hits, tag){
   const cfg = [];
-  for (const [k, v] of Object.entries(engine)) cfg.push('engine.' + k + ' ' + v);
+  for (const [k, v] of Object.entries(engine)) if (k !== 'mix') cfg.push('engine.' + k + ' ' + v);
+  if (engine.mix) engine.mix.forEach((v, i) => cfg.push('mix.' + i + ' ' + v));
   for (const [k, v] of Object.entries(rev)) cfg.push('rev.' + k + ' ' + v);
   for (const [k, v] of Object.entries(tc)) cfg.push('tc.' + k + ' ' + (k === 'sync' && !v ? '-' : v));
   const c = path.join(tmp, tag + '.cfg'), h = path.join(tmp, tag + '.hits'), o = path.join(tmp, tag + '.f32');
@@ -57,7 +58,8 @@ const configs = [
   ['hall + dynamic delay', {}, {type:'hall', rt:2.6, hf:0.55, pre:30, size:1.45, er:0.45, rev:0.8}, {sync:'1/8d', fb:0.4, duck:0.8, thr:-28, release:350, bpm:118}],
   ['gate reverb + ping-pong', {clock:23000, drive:2.2, outFc:8000}, {type:'gate', gate:true, thr:-34, hold:230, rt:1.6}, {sync:'1/8', pp:true, fb:0.45}],
   ['reverse gate + flanger', {choke:false}, {type:'reverse', erScale:6, er:1, rev:0.1}, {timeL:2, timeR:3, fb:0.7, mdepth:3, mrate:0.25, duck:0}],
-  ['FX mixer sends 0.4 / 1.3', {revSend:0.4, tcSend:1.3}, {type:'plate', rt:2}, {sync:'1/4', fb:0.5}]
+  ['FX mixer sends 0.4 / 1.3', {revSend:0.4, tcSend:1.3}, {type:'plate', rt:2}, {sync:'1/4', fb:0.5}],
+  ['mixer faders', {mix:[0.2, 1.4, 0, 0.7, 1, 0.5, 1.2, 0.33]}, {type:'room'}, {sync:'1/8', fb:0.3}]
 ];
 let ok = true;
 for (const [name, e, r, t] of configs){

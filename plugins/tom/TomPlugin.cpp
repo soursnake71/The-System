@@ -36,6 +36,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout TomProcessor::layout() {
         const String n = p < 8 ? "Pad " + String(p + 1) : "Cart pad " + String(p - 7);
         I(pid(p, "tune"), n + " tune", 0, 31, kit.pads[p].tn);
         I(pid(p, "vol"), n + " volume", 0, 7, kit.pads[p].vol);
+        F(pid(p, "mix"), n + " fader", 0, 1.5f, 1);           // the mixer's channel fader: everything the pad plays, live
         C(pid(p, "pan"), n + " pan", {"L", "C", "R"}, kit.pads[p].pan);
         B(pid(p, "rev"), n + " reverse", kit.pads[p].rev);
         F(pid(p, "rs"), n + " REV7 send", 0, 1, (float) kit.pads[p].rs);
@@ -399,6 +400,11 @@ void TomProcessor::processBlock(juce::AudioBuffer<float>& buf, juce::MidiBuffer&
     if (first || !same(e, lastE)) { engine->setParams(e); lastE = e; }
     if (first || !same(r, lastR)) { engine->setRev(r); lastR = r; }
     if (first || !same(t, lastT)) { engine->setTc(t); lastT = t; }
+    // the mixer faders: pads 1-8 for the internal bank, 9-16 for every cartridge bank
+    for (int p = 0; p < 16; ++p) {
+        const float g = value(pid(p, "mix"));
+        if (first || g != lastMix[(size_t) p]) { lastMix[(size_t) p] = g; for (int i = p < 8 ? p : 8 + (p - 8); i < MAXI; i += (p < 8 ? MAXI : 8)) engine->setGain(i, g); }
+    }
     first = false;
 
     pendingHits.clear();

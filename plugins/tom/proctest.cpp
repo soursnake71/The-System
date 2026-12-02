@@ -81,6 +81,11 @@ int main(int argc, char** argv) {
       const bool silent = !p->isActive(1) && outs == 0; std::printf("  snare muted in the mixer -> not played: %s\n", silent ? "yes" : "NO"); ok &= silent; p->setValue("p2_mute", 0);
       p->setValue("p6_solo", 1); juce::MidiBuffer m2; m2.addEvent(juce::MidiMessage::noteOn(10, 36, (juce::uint8) 120), 0); m2.addEvent(juce::MidiMessage::noteOn(10, 42, (juce::uint8) 120), 0); bb.clear(); p->processBlock(bb, m2);
       const bool solo = !p->isActive(0) && p->isActive(5); std::printf("  closed hat soloed -> only it plays: %s\n", solo ? "yes" : "NO"); ok &= solo; p->setValue("p6_solo", 0); }
+    // the mixer fader sets the level of a sound live, sequenced or not
+    { auto level = [&](float fader) { p->setValue("p2_mix", fader); juce::AudioBuffer<float> bb(2, 4096); bb.clear(); juce::MidiBuffer mm; mm.addEvent(juce::MidiMessage::noteOn(10, 38, (juce::uint8) 120), 0);
+          p->setValue("revOn", 0); p->setValue("tcOn", 0); p->processBlock(bb, mm); float pk = bb.getMagnitude(0, 4096); for (int k = 0; k < 20; ++k) { juce::MidiBuffer e; bb.clear(); p->processBlock(bb, e); } return pk; };
+      const float a = level(1.f), b = level(0.25f), c = level(1.5f); p->setValue("p2_mix", 1); p->setValue("revOn", 1); p->setValue("tcOn", 1);
+      std::printf("  snare fader 1.0 / 0.25 / 1.5 -> peak %.3f / %.3f / %.3f\n", a, b, c); ok &= b < a * 0.35f && c > a * 1.08f; /* louder; the output stage soft-clips the peaks */ }
     // REV7 / TC presets
     p->applyRevPreset(6); p->applyTcPreset(2); ok &= run(*p, 2.0, {38, 39}, "gate reverb + ping-pong delay");
     if (wav.getFileName() != "none") {
