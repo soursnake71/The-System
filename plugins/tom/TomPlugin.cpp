@@ -513,7 +513,7 @@ bool TomProcessor::undoFx() { if (!fxUndo.valid) return false; restore(fxUndo); 
 void TomProcessor::getStateInformation(juce::MemoryBlock& dest) {
     auto st = apvts.copyState();
     juce::ValueTree x("TOMDATA");
-    x.setProperty("program", program, nullptr); x.setProperty("padBank", padBank.load(), nullptr); x.setProperty("cartBank", cartBank.load(), nullptr);
+    x.setProperty("program", program, nullptr); x.setProperty("folded", uiFolded.load(), nullptr); x.setProperty("padBank", padBank.load(), nullptr); x.setProperty("cartBank", cartBank.load(), nullptr);
     juce::StringArray bs; for (auto& b : bankIds) bs.add(juce::String(b)); x.setProperty("banks", bs.joinIntoString("|"), nullptr);
     juce::StringArray ps; for (auto& [i, src] : srcMap) ps.add(juce::String(i) + "=" + src); x.setProperty("srcMap", ps.joinIntoString("|"), nullptr);
     x.setProperty("project", projJson, nullptr); x.setProperty("projectName", projName, nullptr);
@@ -543,7 +543,7 @@ void TomProcessor::setStateInformation(const void* data, int size) {
         const int nn = in.isExhausted() ? 0 : in.readInt();
         for (int i = 0; i < nn && !in.isExhausted(); ++i) { const auto k = in.readString().toStdString(); const int n = in.readInt(); std::vector<std::string> v; for (int j = 0; j < n; ++j) v.push_back(in.readString().toStdString()); names[k] = v; }
     }
-    program = (int) x["program"];
+    program = (int) x["program"]; uiFolded = (bool) x.getProperty("folded", false);
     bankIds.clear(); { juce::StringArray bs; bs.addTokens(x["banks"].toString(), "|", ""); for (auto& b : bs) bankIds.push_back(b.toStdString()); }
     srcMap.clear(); { juce::StringArray ps; ps.addTokens(x["srcMap"].toString(), "|", ""); for (auto& e : ps) if (e.containsChar('=')) srcMap[e.upToFirstOccurrenceOf("=", false, false).getIntValue()] = e.fromFirstOccurrenceOf("=", false, false); }
     projJson = x["project"].toString(); projName = x["projectName"].toString();

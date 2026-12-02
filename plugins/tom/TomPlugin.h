@@ -80,6 +80,7 @@ public:
     // ---- live ----
     void hitPad(int inst, int level = -1) { const int w = padW.load(); padQ[(size_t) (w & 63)] = {inst, level}; padW = w + 1; }
     std::atomic<bool> internalPlay {false};
+    std::atomic<bool> uiFolded {false};                                     // the window shows only the TOM (FOLD)
     std::atomic<int> playingPattern {-1}, currentPad {0};                  // currentPad: the last instrument played
     std::array<std::atomic<uint32_t>, 8> activeBits {};                    // sounding instruments
     bool isActive(int i) const { return i >= 0 && i < MAXI && (activeBits[(size_t) (i >> 5)].load() >> (i & 31) & 1); }

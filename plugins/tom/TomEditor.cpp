@@ -136,23 +136,39 @@ TomEditor::TomEditor(TomProcessor& p) : AudioProcessorEditor(p), proc(p), face(p
     // ZOOM: the Omega loupe (as in the XR10 / DSS-1); the dice rolls a kit and the effects
     zoomBtn.setClickingTogglesState(false); zoomBtn.onClick = [this] { loupe.toggle(); }; content.addAndMakeVisible(zoomBtn);
     diceBtn.onClick = [this] { proc.randomKit(rndOpts); proc.randomFx(); refreshCarts(); say("Random kit and effects (Random tab: undo)"); }; content.addAndMakeVisible(diceBtn);
+    // FOLD (as on the DSS-1 / XR10): only the TOM, fitted to the window; EXPAND brings the rest back
+    foldBtn.onClick = [this] { setFold(true); }; content.addAndMakeVisible(foldBtn);
+    expandBtn.onClick = [this] { setFold(false); }; content.addChildComponent(expandBtn);
+    zoomFoldBtn.onClick = [this] { loupe.toggle(); }; content.addChildComponent(zoomFoldBtn);
     addAndMakeVisible(loupe);
     loupe.target = [this]() -> juce::Component* { return &content; };
-    loupe.onChange = [this](bool on) { zoomBtn.setColour(juce::TextButton::buttonColourId, on ? juce::Colour(0xffe8a920) : juce::Colour(0xff2a2e34)); zoomBtn.setColour(juce::TextButton::textColourOffId, on ? juce::Colours::black : INK); };
+    loupe.onChange = [this](bool on) { for (auto* b : {&zoomBtn, &zoomFoldBtn}) { b->setColour(juce::TextButton::buttonColourId, on ? juce::Colour(0xffe8a920) : juce::Colour(0xff2a2e34)); b->setColour(juce::TextButton::textColourOffId, on ? juce::Colours::black : INK); } zoomBtn.setColour(juce::TextButton::buttonColourId, on ? juce::Colour(0xffe8a920) : juce::Colour(0xff2a2e34)); zoomBtn.setColour(juce::TextButton::textColourOffId, on ? juce::Colours::black : INK); };
     loupe.onChange(false);
     say(proc.carts().empty() ? "No sounds yet: import the TOM cartridges (zip, TOM16.bin, cart or chip dumps) or samples in the Carts tab. Nothing is synthesized." : "Ready: " + juce::String((int) proc.carts().size()) + " cartridges");
     if (proc.carts().empty()) tabs.setCurrentTabIndex(5);
     setSize(960, 980);
     startTimerHz(15);
 }
+void TomEditor::setFold(bool on) { proc.uiFolded = on; loupe.setActive(false); resized(); repaint(); }
 TomEditor::~TomEditor() { loupe.setActive(false); if (cartList) cartList->setModel(nullptr); }
-void TomEditor::paint(juce::Graphics& g) { g.fillAll(BG); }
+void TomEditor::paint(juce::Graphics& g) { g.fillAll(proc.uiFolded.load() ? juce::Colour(0xff0b0c0d) : BG); }
 void TomEditor::resized() {
     content.setBounds(getLocalBounds()); loupe.setBounds(getLocalBounds()); loupe.toFront(false);
     auto r = content.getLocalBounds();
+    const bool folded = proc.uiFolded.load();
+    for (juce::Component* c : {(juce::Component*) &tabs, (juce::Component*) &status, (juce::Component*) &zoomBtn, (juce::Component*) &diceBtn, (juce::Component*) &foldBtn}) c->setVisible(!folded);
+    expandBtn.setVisible(folded); zoomFoldBtn.setVisible(folded);
+    if (folded) {
+        // the whole faceplate, as big as the window allows, centred
+        const double s = juce::jmin(r.getWidth() / 600.0, r.getHeight() / 331.0);
+        face.setBounds(juce::Rectangle<int>(juce::roundToInt(600 * s), juce::roundToInt(331 * s)).withCentre(r.getCentre()));
+        expandBtn.setBounds(r.getRight() - 84, r.getBottom() - 30, 80, 26); zoomFoldBtn.setBounds(r.getRight() - 84, r.getBottom() - 60, 80, 26);
+        expandBtn.toFront(false); zoomFoldBtn.toFront(false);
+        return;
+    }
     face.setBounds(r.removeFromTop(juce::roundToInt(r.getWidth() * 331.0 / 600.0)));
     auto st = r.removeFromBottom(28);
-    diceBtn.setBounds(st.removeFromRight(80).reduced(2)); zoomBtn.setBounds(st.removeFromRight(70).reduced(2));
+    diceBtn.setBounds(st.removeFromRight(80).reduced(2)); zoomBtn.setBounds(st.removeFromRight(70).reduced(2)); foldBtn.setBounds(st.removeFromRight(64).reduced(2));
     status.setBounds(st.reduced(8, 0));
     tabs.setBounds(r.reduced(4));
 }

@@ -116,6 +116,10 @@ int main(int argc, char** argv) {
         if (auto* lp = dynamic_cast<omega::Loupe*>(find(ed, [](juce::Component* c) { return dynamic_cast<omega::Loupe*>(c) != nullptr; }))) {
             lp->setActive(true); lp->openAt({268.f / 600.f * ed->getWidth(), 262.f / 331.f * ed->getWidth() * 331.f / 600.f}); shot("tom_zoom.png"); lp->setActive(false);
             std::printf("  ZOOM lens drawn (tom_zoom.png)\n"); }
+        // FOLD: only the faceplate, fitted to the window
+        q->uiFolded = true; ed->setSize(1000, 460); ed->resized(); shot("tom_fold.png");
+        bool onlyFace = true; for (auto* c : ed->getChildren()) for (auto* k : c->getChildren()) if (dynamic_cast<juce::TabbedComponent*>(k) && k->isVisible()) onlyFace = false;
+        std::printf("  FOLD: tabs hidden %s (tom_fold.png)\n", onlyFace ? "yes" : "NO"); ok &= onlyFace; q->uiFolded = false;
         delete ed;
     }
     std::puts(ok ? "PASS" : "FAIL");

@@ -54,6 +54,13 @@ h3{margin:12px 0 6px;font-size:15px}h3:first-child{margin-top:0}
 .steps div{display:flex;gap:6px;align-items:center;padding:4px 6px;background:var(--card2);border-radius:6px}
 .steps div.cur{outline:1px solid var(--acc)}
 .steps div span{flex:1}
+/* FOLD (as on the DSS-1 / XR10): only the machine, the whole faceplate fitted to the screen; EXPAND brings the rest back */
+body.folded header,body.folded #bigpads,body.folded #fpinfo,body.folded nav,body.folded #panel{display:none}
+body.folded main{position:fixed;inset:0;max-width:none;margin:0;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);display:flex;align-items:center;justify-content:center;background:#0b0c0d}
+body.folded #fp{width:min(100%,calc((100dvh - env(safe-area-inset-top) - env(safe-area-inset-bottom)) * 600 / 331));border-radius:0;flex:none}
+#foldkeys{display:none;position:fixed;right:calc(6px + env(safe-area-inset-right));bottom:calc(6px + env(safe-area-inset-bottom));z-index:46;gap:6px;flex-direction:column}
+body.folded #foldkeys{display:flex}
+#foldkeys button{min-height:32px;font-size:11px;font-weight:700;opacity:.85;padding:4px 10px}
 #toast{position:fixed;left:50%;bottom:calc(18px + env(safe-area-inset-bottom));transform:translateX(-50%);background:#000c;border:1px solid var(--line);padding:8px 14px;border-radius:8px;opacity:0;transition:opacity .2s;pointer-events:none;z-index:50;max-width:90vw}
 #toast.show{opacity:1}
 .meter{width:70px;height:8px;background:#2d3238;border-radius:4px;overflow:hidden;display:inline-block}.meter i{display:block;height:100%;width:0;background:linear-gradient(90deg,#3c6,#fc3 70%,#f43)}
@@ -80,7 +87,7 @@ button.zoom.on{background:linear-gradient(#ffd75e,#e8a920);color:#111;border-col
 <body>
 <header>
   <span class="t">TOM</span>
-  <button id="bPlay">▶ Play</button><button id="bRec">● Rec</button><button id="bZoom" class="zoom" title="ZOOM: tap anything to magnify it">ZOOM</button><button id="bDice" title="Random kit and effects">🎲</button>
+  <button id="bPlay">▶ Play</button><button id="bRec">● Rec</button><button id="bFold" title="FOLD: only the TOM, fitted to the screen">FOLD</button><button id="bZoom" class="zoom" title="ZOOM: tap anything to magnify it">ZOOM</button><button id="bDice" title="Random kit and effects">🎲</button>
   <label class="muted">BPM <input id="hTempo" type="number" min="40" max="240" step="1" value="120"></label>
   <span class="meter"><i id="mL"></i></span><span class="meter"><i id="mR"></i></span>
   <span class="sp"></span><span id="stat"></span>
@@ -96,6 +103,7 @@ button.zoom.on{background:linear-gradient(#ffd75e,#e8a920);color:#111;border-col
   <nav id="tabs"></nav>
   <div class="panel" id="panel"></div>
 </main>
+<div id="foldkeys"><button id="bZoomF" class="zoom">ZOOM</button><button id="bExpand">EXPAND</button></div>
 <input type="file" id="fRom" accept=".zip,.bin,.rom,.hex,.raw,.snd,audio/*,.wav,.aif,.aiff,.mp3,.flac,.ogg" multiple hidden>
 <input type="file" id="fMid" accept=".mid,.midi,.rmi,audio/midi" hidden>
 <input type="file" id="fProj" accept=".json,.syx,application/json" hidden>

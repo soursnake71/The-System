@@ -46,7 +46,8 @@ private:
     juce::Label status;
     juce::Component content;                       // everything the ZOOM lens magnifies
     omega::Loupe loupe;
-    juce::TextButton zoomBtn {"ZOOM"}, diceBtn {"RANDOM"};
+    juce::TextButton zoomBtn {"ZOOM"}, diceBtn {"RANDOM"}, foldBtn {"FOLD"}, expandBtn {"EXPAND"}, zoomFoldBtn {"ZOOM"};
+    void setFold(bool on);
     TomProcessor::RandomOpts rndOpts;
     juce::Array<juce::Component*> mixLeds;
     std::unique_ptr<juce::FileChooser> chooser;
