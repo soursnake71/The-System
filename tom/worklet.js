@@ -136,7 +136,7 @@ class TomProcessor extends AudioWorkletProcessor {
   constructor(opt){
     super();
     const po = (opt && opt.processorOptions) || {};
-    this.sr = sampleRate; this.snd = []; this.voices = []; this.queue = []; this.clicks = [];
+    this.sr = sampleRate; this.snd = []; this.voices = []; this.queue = [];
     this.P = {clock:25000, master:0.8, outFc:11500, circuit:true, drive:1.4, choke:true, stack:true, revOn:true, tcOn:true};
     this.outL = new Biquad(); this.outR = new Biquad(); this.dcL = 0; this.dcR = 0; this.dxL = 0; this.dxR = 0;
     this.rev = new Rev7(sampleRate); this.tc = new TC2290(sampleRate); this.tmp = new Float32Array(2); this.tmp2 = new Float32Array(2);
@@ -144,7 +144,6 @@ class TomProcessor extends AudioWorkletProcessor {
     if (po.sounds) po.sounds.forEach((b, i) => { if (b) this.snd[i] = b; });
     if (po.params) this.params(po.params);
     if (po.events) { this.queue = po.events.slice().sort((a, b) => a.f - b.f); }
-    if (po.clicks) this.clicks = po.clicks.slice();
     this.port.onmessage = e => this.msg(e.data);
   }
   setP(p){ Object.assign(this.P, p); this.outL.lp(this.P.outFc, 0.65, this.sr); this.outR.lp(this.P.outFc, 0.65, this.sr); this.dcA = Math.exp(-2 * Math.PI * 8 / this.sr); }
@@ -153,9 +152,8 @@ class TomProcessor extends AudioWorkletProcessor {
     switch (m.type){
       case 'snd': this.snd[m.i] = m.bytes; break;
       case 'hits': for (const h of m.hits) this.insert(h); break;
-      case 'click': this.clicks.push(m); break;
-      case 'params': this.params(m); break;
-      case 'panic': this.voices.length = 0; this.queue.length = 0; this.clicks.length = 0; break;
+            case 'params': this.params(m); break;
+      case 'panic': this.voices.length = 0; this.queue.length = 0; break;
       case 'flush': this.queue = this.queue.filter(h => h.f < m.f); break;
     }
   }
@@ -199,9 +197,6 @@ class TomProcessor extends AudioWorkletProcessor {
         if (v.done > 2){ this.voices.splice(vi, 1); continue; }
         bl += y * v.gl; br += y * v.gr; const m = y * (v.gl + v.gr) * 0.5; sr_ += m * v.rs; st_ += m * v.ts;
       }
-      // metronome
-      if (this.clicks.length && this.clicks[0].f <= f){ const c = this.clicks[0]; const t = (f - c.f) / this.sr;
-        if (t > 0.03) this.clicks.shift(); else { const s = Math.sin(2 * Math.PI * (c.acc ? 1800 : 1200) * t) * (1 - t / 0.03) * 0.25; bl += s; br += s; } }
       // output stage
       let ol = bl, or = br;
       if (P.circuit){

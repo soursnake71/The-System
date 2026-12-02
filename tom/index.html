@@ -76,14 +76,14 @@ a{color:var(--acc)}
   <div id="fp">
     <div id="disp"></div>
     <div id="knob"><i id="knobI"></i></div>
-    <div id="romgate"><div><b>Load the TOM sound ROMs</b></div><div class="muted">Pick the TOM v1.6 zip (or TOM16.bin / the cart .bin files). They stay on this device.</div><button id="gateLoad">Load ROM files…</button></div>
+    <div id="romgate"><div><b>Load the TOM sound ROMs</b></div><div class="muted">No sounds are built in, and nothing is synthesized. Import the TOM v1.6 zip, TOM16.bin, cart or chip dumps, or your own samples (or drop them here). They stay on this device.</div><button id="gateLoad">Import cartridges / sounds…</button></div>
   </div>
   <div id="bigpads"></div>
   <div id="fpinfo"></div>
   <nav id="tabs"></nav>
   <div class="panel" id="panel"></div>
 </main>
-<input type="file" id="fRom" accept=".zip,.bin" multiple hidden>
+<input type="file" id="fRom" accept=".zip,.bin,.rom,.hex,.raw,.snd,audio/*,.wav,.aif,.aiff,.mp3,.flac,.ogg" multiple hidden>
 <input type="file" id="fMid" accept=".mid,.midi,.rmi,audio/midi" hidden>
 <input type="file" id="fProj" accept=".json,.syx,application/json" hidden>
 <div id="toast"></div>

@@ -13,11 +13,11 @@ const INST_NAMES = ['Bass', 'Snare', 'Tom 1', 'Tom 2', 'Open Hat', 'Closed Hat',
 function freshProject(){
   return {v:1, tempo:120, pat:0, song:0, cart:1, kitName:'Factory', kit:TOMP.kit('Factory'),
     patterns:TOMP.demoPatterns(), songs:TOMP.demoSongs(),
-    rec:{ec:5, metro:true, improv:0, stack:false, autoRepeat:false, quant:true},
+    rec:{ec:5, metro:true, improv:0, stack:false, autoRepeat:false, quant:true, clickInst:5},
     fx:{revName:'1 Rev1 Hall', rev:{...TOMP.REV7['1 Rev1 Hall']}, tcName:'Dynamic 1/8 dot', tc:{...TOMP.TC2290['Dynamic 1/8 dot']}, revOn:true, tcOn:true},
     engine:{clock:25000, outFc:11500, circuit:true, drive:1.4, choke:true, master:0.8},
     midi:{ch:1, mode:1, inId:'all', outId:'', notesOut:true, clockIn:0, clockOut:24, thru:false, learn:{}},
-    foot:0, sr:'auto', songLoop:false};
+    foot:0, sr:'auto', songLoop:false, cartId:''};
 }
 let PJ;
 try { PJ = JSON.parse(localStorage.getItem('tom-project') || 'null'); } catch(e){ PJ = null; }
@@ -26,26 +26,85 @@ if (!PJ || PJ.v !== 1) PJ = freshProject();
 let saveT = 0; const save = () => { clearTimeout(saveT); saveT = setTimeout(() => { try { localStorage.setItem('tom-project', JSON.stringify(PJ)); } catch(e){} }, 400); };
 
 /* ---------------- ROMs ---------------- */
-let ROM = {carts:[], firmware:null}, SND = new Array(16).fill(null), SNDNAME = new Array(16).fill('');
+let ROM = {carts:[], firmware:null}, FILES = {}, SND = new Array(16).fill(null), SNDNAME = new Array(16).fill('');
 function internalCart(){ return ROM.carts.find(c => c.file === 'TOMinbth') || ROM.carts[0]; }
+const cartById = id => ROM.carts.find(c => c.id === id);
+function curCart(){ const ic = internalCart(); let c = cartById(PJ.cartId); if (!c || c === ic) c = ROM.carts.find(x => x !== ic) || null; return c; }
+// a slot's sound: the kit's own choice ('cartId/index'), else internal 0-7 and the selected cartridge 8-15
+function slotSound(i){
+  const src = PJ.kit[i].src;
+  if (src){ const k = src.lastIndexOf('/'), c = cartById(src.slice(0, k)), sn = c && c.sounds[+src.slice(k + 1)]; if (sn) return {bytes:sn.bytes, name:sn.name, cart:c}; }
+  const c = i < 8 ? internalCart() : curCart(), sn = c && c.sounds[i & 7];
+  return sn ? {bytes:sn.bytes, name:i < 8 ? sn.name : (c.user || c.raw ? sn.name : c.name.replace(/^(SCI|Drumware) /, '') + ' ' + ((i & 7) + 1)), cart:c} : null;
+}
 function assignSounds(){
-  const ic = internalCart(), cc = ROM.carts[PJ.cart] && ROM.carts[PJ.cart] !== ic ? ROM.carts[PJ.cart] : null;
-  for (let i = 0; i < 16; i++){ SND[i] = null; SNDNAME[i] = ''; }
-  if (ic) ic.sounds.slice(0, 8).forEach((s, i) => { SND[i] = s.bytes; SNDNAME[i] = s.name; });
-  if (cc) cc.sounds.slice(0, 8).forEach((s, i) => { SND[8 + i] = s.bytes; SNDNAME[8 + i] = cc.name.replace(/^(SCI|Drumware) /, '') + ' ' + (i + 1); });
+  for (let i = 0; i < 16; i++){ const x = slotSound(i); SND[i] = x ? x.bytes : null; SNDNAME[i] = x ? x.name : ''; }
   if (node) for (let i = 0; i < 16; i++) node.port.postMessage({type:'snd', i, bytes:SND[i] || new Uint8Array(0)});
-  $('#romgate').classList.toggle('show', !ic);
+  $('#romgate').classList.toggle('show', !ROM.carts.length);
 }
-async function useFiles(files, persist){
-  const r = TOMROM.build(files);
-  if (!r.carts.length){ toast('No TOM cart images found in those files'); return; }
-  ROM = r; if (persist) try { await TOMROM.save(files); } catch(e){}
-  if (!ROM.carts[PJ.cart] || ROM.carts[PJ.cart] === internalCart()) PJ.cart = ROM.carts.findIndex(c => c !== internalCart());
-  if (PJ.cart < 0) PJ.cart = 0;
-  assignSounds(); render(); toast(ROM.carts.length + ' carts loaded' + (ROM.firmware ? ', firmware found' : ''));
+async function rebuild(persist){
+  ROM = TOMROM.build(FILES);
+  if (persist) try { await TOMROM.save(FILES); } catch(e){ toast('Could not store the ROMs in this browser'); }
+  if (!cartById(PJ.cartId) || cartById(PJ.cartId) === internalCart()){ const c = curCart(); PJ.cartId = c ? c.id : ''; }
+  assignSounds(); render();
 }
-$('#fRom').onchange = async e => { try { await useFiles(await TOMROM.fromFileList([...e.target.files]), true); } catch(err){ toast('Could not read: ' + err.message); } e.target.value = ''; };
+async function importFiles(list){
+  const {files, audio} = await TOMROM.fromFileList(list);
+  const before = ROM.carts.length;
+  if (Object.keys(files).length){ Object.assign(FILES, files); await rebuild(true); }
+  let msg = '';
+  if (Object.keys(files).length){ const n = ROM.carts.length - before; msg = n > 0 ? n + ' cartridge' + (n > 1 ? 's' : '') + ' added' : 'No new cartridges in those files'; }
+  if (audio.length){ const n = await importAudio(audio); msg += (msg ? ', ' : '') + n + ' sound' + (n !== 1 ? 's' : '') + ' converted to a user cart'; }
+  if (!msg) msg = 'Nothing usable in those files';
+  toast(msg + (ROM.firmware ? ' · firmware found' : ''), 2600);
+}
+const meta = () => { try { return JSON.parse(FILES['__meta.json'] || '{}'); } catch(e){ return {}; } };
+const setMeta = m => { FILES['__meta.json'] = JSON.stringify(m); };
+/* sampled audio -> resampled to the voice clock -> AM6070 bytes -> stored as real 64 KB cart images (8 sounds each) */
+async function importAudio(list){
+  const m = meta(); let n = 0;
+  let cartKey = Object.keys(FILES).filter(k => /^User cart \d+\.bin$/.test(k)).sort((a, b) => parseInt(a.match(/\d+/)) - parseInt(b.match(/\d+/))).pop();
+  const rate = PJ.engine.clock;
+  for (const a of list){
+    let ab; try { const dc = new OfflineAudioContext(1, 1, 44100); ab = await dc.decodeAudioData(a.buf.slice(0)); } catch(e){ toast('Could not decode ' + a.name); continue; }
+    const len = Math.min(Math.ceil(ab.duration * rate), 32000);
+    const oc = new OfflineAudioContext(1, Math.max(1, len), rate), src = oc.createBufferSource(); src.buffer = ab; src.connect(oc.destination); src.start();
+    const x = (await oc.startRendering()).getChannelData(0);
+    // normalise, trim the silent tail
+    let pk = 0; for (const v of x) pk = Math.max(pk, Math.abs(v)); const g = pk > 0 ? 0.98 / pk : 1;
+    let e = x.length; while (e > 1 && Math.abs(x[e - 1]) * g < 0.002) e--;
+    const bytes = TOMROM.encodeSound(x.subarray(0, e).map(v => v * g));
+    // add to the newest user cart, or start a new one
+    let sounds = [], names = [];
+    if (cartKey){ const c = ROM.carts.find(c => c.id === cartKey); if (c){ sounds = c.sounds.map(s => s.bytes); names = c.sounds.map(s => s.name); } }
+    const fits = list2 => { try { TOMROM.makeCart(list2); return true; } catch(err){ return false; } };
+    if (!cartKey || sounds.length >= 8 || !fits([...sounds, bytes])){ const k = Object.keys(FILES).filter(k => /^User cart \d+\.bin$/.test(k)).length + 1; cartKey = 'User cart ' + k + '.bin'; sounds = []; names = []; }
+    sounds.push(bytes); names.push(a.name.replace(/\.[^.]+$/, '').slice(0, 24));
+    FILES[cartKey] = TOMROM.makeCart(sounds);
+    m[cartKey] = {name:cartKey.replace(/\.bin$/, ''), user:true, sounds:names}; setMeta(m);
+    ROM = TOMROM.build(FILES); n++;
+  }
+  if (n){ await rebuild(true); const c = cartById(cartKey); if (c){ PJ.cartId = c.id; assignSounds(); render(); } }
+  return n;
+}
+async function removeCart(c){
+  const key = c.id.replace(/#.*$/, '').replace(/^(raw|pair):/, '');
+  if (c.id.startsWith('pair:')){ for (const k of Object.keys(FILES)) if (k.toLowerCase().split('/').pop().replace(/\.\w+$/, '').replace(/[\s_.-]*(cs ?6|cs ?3|i ?610|i ?611)$/i, '') === key) delete FILES[k]; }
+  else if (c.raw){ for (const s of c.sounds) for (const k of Object.keys(FILES)) if (k.split('/').pop().replace(/\.\w+$/, '') === s.name) delete FILES[k]; }
+  else delete FILES[key];
+  const m = meta(); delete m[key]; setMeta(m);
+  await rebuild(true);
+}
+function exportCart(slots, name){
+  const list = slots.map(i => SND[i]).filter(Boolean);
+  if (!list.length){ toast('No sounds in those pads'); return; }
+  try { const img = TOMROM.makeCart(list); download((name || 'tom-cart') + '.bin', img, 'application/octet-stream'); toast('Cart image saved: 64 KB, CS6 = first 32 KB, CS3 = second' + (TOMROM.makeCart.reordered ? ' (sounds reordered to fit)' : '')); } catch(e){ toast(e.message); }
+}
+$('#fRom').onchange = async e => { const l = [...e.target.files]; e.target.value = ''; try { await importFiles(l); } catch(err){ toast('Could not read: ' + err.message); } };
 $('#gateLoad').onclick = () => { ensureAudio(); $('#fRom').click(); };
+// drag and drop anywhere: carts, chips, zips, HEX, raw dumps, audio
+document.addEventListener('dragover', e => { e.preventDefault(); });
+document.addEventListener('drop', e => { e.preventDefault(); const l = [...(e.dataTransfer.files || [])]; if (l.length){ ensureAudio(); importFiles(l).catch(err => toast(err.message)); } });
 
 /* ---------------- audio ---------------- */
 let ctx = null, node = null, meterMask = 0;
@@ -143,7 +202,8 @@ function processTick(t){
   if (PJ.rec.autoRepeat && seq.held.size && seq.tick % ecTicks() === 0) for (const i of seq.held){ const hp = hitParams(i); hits.push({t, h:hp}); midiNote(i, hp.l, t); if (seq.rec) addNote(i, seq.tick, hp, true); }
   // metronome
   const beat = WHOLE / c.p.sig[1];
-  if (PJ.rec.metro && (seq.rec || UI.metroAlways) && seq.tick % beat === 0 && node) node.port.postMessage({type:'click', f:Math.round(t * ctx.sampleRate), acc:seq.tick % (beat * c.p.sig[0]) === 0});
+  if (PJ.rec.metro && (seq.rec || UI.metroAlways) && seq.tick % beat === 0){ const ci = PJ.rec.clickInst, acc = seq.tick % (beat * c.p.sig[0]) === 0;
+    if (SND[ci]) hits.push({t, h:{...hitParams(ci, {l:acc ? 7 : 3, tn:acc ? 20 : 16, p:1}), rs:0, ts:0, stack:true}}); }
   // MIDI clock out (24 PPQ = every 4 ticks) and clock-out pulses
   if (seq.tick % 4 === 0) midiClock(t);
   sendHits(hits);
@@ -330,7 +390,7 @@ function rowValue(){
   if (m === 'song'){ const s = PJ.songs[PJ.song], st = s && s.steps[UI.songStep];
     return [PJ.song, st && st.k === 'p' ? st.n : '--', st && st.k === 'sub' ? st.n : '--', 'E ', st && st.k === 'end' ? st.n : '--', st && st.k === 'tempo' ? st.v : '--', st && st.k === 'vol' ? st.v : '--', UI.songStep + 1, 'E ', s ? s.tempo : PJ.tempo, s ? s.human : 0, UI.target != null ? UI.target : '--', 'E '][r]; }
   const k = PJ.kit[UI.inst];
-  return [k.tn, k.vol, ['L ', 'C ', 'r '][k.pan], PJ.rec.autoRepeat ? 1 : 0, Math.min(99, Math.round(memUsed() / 2300 * 100)), PJ.foot, 'tP', PJ.midi.clockIn, PJ.midi.clockOut === 0.5 ? '.5' : PJ.midi.clockOut === 1.5 ? '1.' : PJ.midi.clockOut, PJ.midi.ch, PJ.midi.mode, 'd ', PJ.cart][r];
+  return [k.tn, k.vol, ['L ', 'C ', 'r '][k.pan], PJ.rec.autoRepeat ? 1 : 0, Math.min(99, Math.round(memUsed() / 2300 * 100)), PJ.foot, 'tP', PJ.midi.clockIn, PJ.midi.clockOut === 0.5 ? '.5' : PJ.midi.clockOut === 1.5 ? '1.' : PJ.midi.clockOut, PJ.midi.ch, PJ.midi.mode, 'd ', Math.max(0, ROM.carts.indexOf(curCart()))][r];
 }
 function memUsed(){ return PJ.patterns.reduce((a, p) => a + (p ? p.ev.length : 0), 0) + PJ.songs.reduce((a, s) => a + (s ? s.steps.length : 0), 0); }
 function dispText(){
@@ -367,7 +427,7 @@ function buildFP(){
   hs('Function select up', FP.up, (e, d) => d && moveRow(-1));
   hs('Function select down', FP.down, (e, d) => d && moveRow(1));
   hs('Reverse', FP.reverse, (e, d) => { if (d){ UI.reverseArm = !UI.reverseArm; toast(UI.reverseArm ? 'Reverse: press a pad' : 'Reverse off'); } });
-  hs('Cartridge', FP.cart, (e, d) => { if (d){ UI.cartPads = !UI.cartPads; fpRender(); toast(UI.cartPads ? 'Pads: cartridge (' + (ROM.carts[PJ.cart] || {}).name + ')' : 'Pads: internal'); } });
+  hs('Cartridge', FP.cart, (e, d) => { if (d){ UI.cartPads = !UI.cartPads; fpRender(); toast(UI.cartPads ? 'Pads: cartridge (' + (curCart() || {name:'none'}).name + ')' : 'Pads: internal'); } });
   hs('Start/Stop', FP.start, (e, d) => d && startStop(), 'pad');
   hs('Tempo up', FP.tup, (e, d) => d && setTempo(PJ.tempo + 1, true));
   hs('Tempo down', FP.tdown, (e, d) => d && setTempo(PJ.tempo - 1, true));
@@ -443,7 +503,7 @@ function setValue(v){
     else if (r === 3) PJ.rec.autoRepeat = !!v; else if (r === 5) PJ.foot = clamp(v, 0, 5);
     else if (r === 7){ if (CLK_IN.includes(v)) PJ.midi.clockIn = v; } else if (r === 8){ if (CLK_OUT.includes(v)) PJ.midi.clockOut = v; }
     else if (r === 9) PJ.midi.ch = clamp(v, 1, 16); else if (r === 10) PJ.midi.mode = clamp(v, 1, 3);
-    else if (r === 12 && ROM.carts[v]){ PJ.cart = v; assignSounds(); }
+    else if (r === 12 && ROM.carts[v]){ PJ.cartId = ROM.carts[v].id; assignSounds(); toast('Cartridge: ' + ROM.carts[v].name); }
     if (r <= 2) playNow(UI.inst);
   }
   save(); pushParams(); renderPanel();
@@ -464,7 +524,7 @@ function nudge(d){
   } else {
     if (r === 7){ PJ.midi.clockIn = CLK_IN[(CLK_IN.indexOf(PJ.midi.clockIn) + d + 4) % 4]; }
     else if (r === 8){ const k = CLK_OUT.indexOf(PJ.midi.clockOut); PJ.midi.clockOut = CLK_OUT[clamp(k + d, 0, CLK_OUT.length - 1)]; }
-    else if (r === 12){ if (ROM.carts.length){ PJ.cart = (PJ.cart + d + ROM.carts.length) % ROM.carts.length; assignSounds(); toast('Cartridge: ' + ROM.carts[PJ.cart].name); } }
+    else if (r === 12){ if (ROM.carts.length){ const k = (Math.max(0, ROM.carts.indexOf(curCart())) + d + ROM.carts.length) % ROM.carts.length; PJ.cartId = ROM.carts[k].id; assignSounds(); toast('Cartridge: ' + ROM.carts[k].name); } }
     else { const v = PJ.kit[UI.inst], cur = [v.tn, v.vol, v.pan][r]; if (r <= 2){ setValue(cur + d); return; } const rv = rowValue(); if (typeof rv === 'number') setValue(rv + d); return; }
   }
   save(); renderPanel();
@@ -652,7 +712,7 @@ function panelPattern(P){
     h('label', {}, 'Grid', sel([[8, '1/8'], [12, '1/8T'], [16, '1/16'], [24, '1/16T'], [32, '1/32'], [48, '1/32T'], [96, '1/96']], UI.res, v => { UI.res = +v; renderPanel(); })),
     h('label', {}, 'Level', sel([7, 6, 5, 4, 3, 2, 1, 0], UI.lvl, v => UI.lvl = +v))));
   P.append(h('div', {className:'row'},
-    chk('Metronome', PJ.rec.metro, v => { PJ.rec.metro = v; save(); }), chk('Click on play', UI.metroAlways, v => UI.metroAlways = v),
+    chk('Metronome', PJ.rec.metro, v => { PJ.rec.metro = v; save(); }), h('label', {}, 'Click', sel([...Array(16).keys()].filter(i => SND[i]).map(i => [i, SNDNAME[i]]), PJ.rec.clickInst, v => { PJ.rec.clickInst = +v; save(); })), chk('Click on play', UI.metroAlways, v => UI.metroAlways = v),
     chk('Quantize', PJ.rec.quant, v => { PJ.rec.quant = v; save(); }), chk('Stack', PJ.rec.stack, v => { PJ.rec.stack = v; save(); }), chk('Auto repeat', PJ.rec.autoRepeat, v => { PJ.rec.autoRepeat = v; save(); }),
     h('label', {}, 'Improv %', num(PJ.rec.improv, 0, 99, v => { PJ.rec.improv = v; save(); }))));
   P.append(h('div', {className:'row'},
@@ -710,18 +770,26 @@ function panelSong(P){
     btn('+ Tempo', () => ins({k:'tempo', v:PJ.tempo})), btn('+ Volume', () => ins({k:'vol', v:7})), btn('+ Sub song', () => ins({k:'sub', n:0}))));
   const tl = timeline('song', 1); P.append(h('p', {className:'muted'}, `${s.steps.length} steps · plays ${tl.len / PPQ} beats, ${tl.secs.toFixed(1)} s`));
 }
+function soundSelect(i){
+  const s = h('select', {on:{change:e => { PJ.kit[i].src = e.target.value; assignSounds(); save(); renderPanel(); fpRender(); ensureAudio().then(() => playNow(i)); }}});
+  const def = i < 8 ? 'Internal ' + (i + 1) : 'Cartridge ' + ((i & 7) + 1);
+  s.append(h('option', {value:'', selected:!PJ.kit[i].src}, 'Default (' + def + ')'));
+  for (const c of ROM.carts){ const g = h('optgroup', {label:c.name});
+    c.sounds.forEach((sn, k) => g.append(h('option', {value:c.id + '/' + k, selected:PJ.kit[i].src === c.id + '/' + k}, sn.name + ' · ' + sn.bytes.length + ' B'))); s.append(g); }
+  return s;
+}
 function panelKit(P){
   P.append(h('div', {className:'row'},
-    h('label', {}, 'Kit preset', sel(Object.keys(TOMP.KITS), PJ.kitName, v => { PJ.kitName = v; PJ.kit = TOMP.kit(v); pushParams(); renderPanel(); })),
-    h('label', {}, 'Cartridge', ROM.carts.length ? sel(ROM.carts.map((c, i) => [i, String(i).padStart(2, '0') + ' ' + c.name + ' (' + c.sounds.length + ')']), PJ.cart, v => { PJ.cart = +v; assignSounds(); save(); renderPanel(); fpRender(); }) : h('span', {}, 'no ROMs loaded'))));
+    h('label', {}, 'Kit preset', sel(Object.keys(TOMP.KITS), PJ.kitName, v => { PJ.kitName = v; const src = PJ.kit.map(k => k.src); PJ.kit = TOMP.kit(v); PJ.kit.forEach((k, i) => { if (src[i]) k.src = src[i]; }); pushParams(); renderPanel(); })),
+    h('label', {}, 'Cartridge', ROM.carts.length ? sel(ROM.carts.map((c, i) => [c.id, String(i).padStart(2, '0') + ' ' + c.name + ' (' + c.sounds.length + ')']), (curCart() || {}).id, v => { PJ.cartId = v; assignSounds(); save(); renderPanel(); fpRender(); }) : h('span', {}, 'no ROMs loaded'))));
   const t = h('table', {className:'kit'});
-  t.append(h('tr', {}, ...['Sound', 'Tune (0-31)', 'Vol', 'Pan', 'Rev', 'REV7', 'TC', ''].map(x => h('th', {}, x))));
+  t.append(h('tr', {}, ...['Pad', 'Sound', 'Tune (0-31)', 'Vol', 'Pan', 'Rev', 'REV7', 'TC', ''].map(x => h('th', {}, x))));
   for (let i = 0; i < 16; i++){
-    if (i >= 8 && !SND[i]) continue;
     const k = PJ.kit[i], rate = Math.round(PJ.engine.clock * Math.pow(2, (k.tn - 16) / 16));
     const rl = h('span', {className:'muted'}, ' ' + (rate / 1000).toFixed(1) + 'k');
     t.append(h('tr', {},
-      h('td', {}, h('b', {}, SNDNAME[i] || INST_NAMES[i] || ''), h('div', {className:'muted'}, SND[i] ? SND[i].length + ' bytes' : 'no sound')),
+      h('td', {}, h('b', {}, (i < 8 ? '' : 'C') + ((i & 7) + 1)), h('div', {className:'muted'}, i < 8 ? INST_NAMES[i] : 'cart pad')),
+      h('td', {}, soundSelect(i), h('div', {className:'muted'}, SND[i] ? SND[i].length + ' bytes' : 'empty')),
       h('td', {}, h('input', {type:'range', min:0, max:31, value:k.tn, on:{input:e => { k.tn = +e.target.value; rl.textContent = ' ' + (PJ.engine.clock * Math.pow(2, (k.tn - 16) / 16) / 1000).toFixed(1) + 'k'; save(); }, change:() => playNow(i)}}), rl),
       h('td', {}, sel([0, 1, 2, 3, 4, 5, 6, 7], k.vol, v => { k.vol = +v; save(); playNow(i); })),
       h('td', {}, sel([[0, 'L'], [1, 'C'], [2, 'R']], k.pan, v => { k.pan = +v; save(); playNow(i); })),
@@ -731,7 +799,8 @@ function panelKit(P){
       h('td', {}, btn('▶', () => { ensureAudio(); playNow(i); }), btn('WAV', () => cartWav(i)))));
   }
   P.append(t);
-  P.append(h('p', {className:'muted'}, 'Tune sets the voice clock: the sample rate the ROM plays at, 32 steps, 16 = as sampled. Open and closed hat share a channel (choke). Levels follow the firmware volume table.'));
+  P.append(h('div', {className:'row'}, btn('Import sounds or carts…', () => { ensureAudio(); $('#fRom').click(); }), btn('Pads 1-8 → cart image', () => exportCart([0, 1, 2, 3, 4, 5, 6, 7], 'tom-kit-internal')), btn('Cart pads → cart image', () => exportCart([8, 9, 10, 11, 12, 13, 14, 15], 'tom-kit-cart'))));
+  P.append(h('p', {className:'muted'}, 'Every pad plays a ROM sound: pick any sound from any loaded cartridge. Pads 1-8 default to the internal set, the cart pads (Cartridge button) to the selected cartridge. Tune sets the voice clock (the rate the ROM plays at), 32 steps, 16 = as sampled. Open and closed hat choke each other.'));
 }
 function panelFx(P){
   const fx = PJ.fx, r = fx.rev, t = fx.tc, E = PJ.engine;
@@ -812,14 +881,22 @@ function panelMidi(P){
   P.append(L);
 }
 function panelFiles(P){
-  P.append(h('h3', {}, 'Sound ROMs'));
-  P.append(h('div', {className:'row'}, btn('Load ROM files (zip / .bin)…', () => { ensureAudio(); $('#fRom').click(); }), ROM.carts.length ? btn('Forget ROMs', async () => { await TOMROM.clear(); ROM = {carts:[], firmware:null}; assignSounds(); renderPanel(); }) : null));
+  P.append(h('h3', {}, 'Cartridges and sounds'));
+  P.append(h('div', {className:'row'}, btn('Import carts / chips / sounds…', () => { ensureAudio(); $('#fRom').click(); }),
+    ROM.carts.length ? btn('Forget all', async () => { if (!confirm('Remove every cartridge and sound from this browser?')) return; await TOMROM.clear(); FILES = {}; await rebuild(false); }) : null));
+  P.append(h('p', {className:'muted'}, 'Accepted: the TOM v1.6 zip, TOM16.bin, 64 KB cart dumps (CS6 + CS3), single 32 KB chip dumps (name them …cs6 / …cs3 to pair them), banks of several 64 KB carts, Intel HEX, headerless raw sound dumps, and sampled audio (WAV, AIFF, MP3, FLAC, OGG…). Audio is resampled to the voice clock and encoded with the AM6070 law into a real cart image, so it plays exactly like a ROM sound. Drag files anywhere onto the page too.'));
   if (ROM.carts.length){
-    const t = h('table', {className:'kit'}); t.append(h('tr', {}, ...['#', 'Cart', 'File', 'Sounds (bytes)'].map(x => h('th', {}, x))));
-    ROM.carts.forEach((c, i) => t.append(h('tr', {}, h('td', {}, i), h('td', {}, c.name), h('td', {}, c.file), h('td', {className:'muted'}, c.sounds.map(s => s.bytes.length).join(' · ')))));
+    const t = h('table', {className:'kit'}); t.append(h('tr', {}, ...['#', 'Cartridge', 'Sounds', ''].map(x => h('th', {}, x))));
+    ROM.carts.forEach((c, i) => t.append(h('tr', {}, h('td', {}, String(i).padStart(2, '0')),
+      h('td', {}, h('b', {}, c.name), h('div', {className:'muted'}, c.user ? 'user cart (converted audio)' : c.raw ? 'raw sound dumps' : c.file)),
+      h('td', {className:'muted'}, c.sounds.map(sn => sn.name + ' ' + sn.bytes.length).join(' · ')),
+      h('td', {}, btn('Use', () => { PJ.cartId = c.id; UI.cartPads = true; assignSounds(); save(); render(); toast('Cart pads: ' + c.name); }),
+        btn('.bin', () => { try { download(c.name.replace(/\W+/g, '_') + '.bin', TOMROM.makeCart(c.sounds.map(x => x.bytes)), 'application/octet-stream'); } catch(e){ toast(e.message); } }),
+        c.user ? btn('Rename', async () => { const n = prompt('Cart name', c.name); if (n){ const m = meta(), k = c.id; m[k] = m[k] || {user:true, sounds:c.sounds.map(x => x.name)}; m[k].name = n; setMeta(m); await rebuild(true); } }) : null,
+        btn('✕', async () => { if (confirm('Remove ' + c.name + '?')) await removeCart(c); })))));
     P.append(t);
     if (ROM.firmware) P.append(h('p', {className:'muted'}, 'Firmware image found: ' + ROM.firmware.length + ' bytes (v1.6). Used for reference only.'));
-  } else P.append(h('p', {className:'muted'}, 'No ROMs loaded. They are kept in this browser only.'));
+  } else P.append(h('p', {className:'muted'}, 'Nothing loaded. The TOM makes no sound until you import cartridges or sounds: everything plays from ROM data, nothing is synthesized. Files stay in this browser.'));
   const ex = {scope:'pattern', loops:1, ppq:96, format:1, per:true, rate:44100, bits:16, tail:2};
   P.append(h('h3', {}, 'Export'));
   P.append(h('div', {className:'row'},
@@ -853,6 +930,7 @@ function panelAbout(P){
 <li><b>Sequencer:</b> the Error Correct table in the firmware (2, 4, 6, 8, 12, 16, 24, 32, 48, 96 with 48…1 ticks) puts the TOM grid at 24 PPQ (a 1/96 note). This app runs at 96 PPQ inside and quantizes to that grid.</li>
 <li><b>MIDI:</b> the receive interrupt is on NMI (6850 ACIA at 0x4000). Notes 35–60 go to the voices through the table at 0x343F, notes 65–96 give 32 tunings, 61 is reverse and 62–64 pan. Clock (F8), start (FA), continue (FB), stop (FC), song position and song select are parsed.</li>
 <li><b>Voice clock:</b> the nominal 25 kHz at tuning 16 is an estimate from the ROM audio (kick ~65 Hz, snare ~180 Hz, hats reaching Nyquist). The real clock circuit is in the TM420 service manual, which I couldn't find. You can change it under FX → TOM circuit.</li>
+<li><b>No synthesized sounds:</b> every sound, the metronome included, is ROM data played through the voice model. Your own samples are converted into real cart images first.</li>
 <li><b>REV7 and TC 2290:</b> functional models of those units' controls and character, not ROM-accurate copies.</li></ul>
 <p class="muted">Full notes: REVERSE.md in this folder. No ROM data is stored in this app; you load your own files, and they stay in this browser.</p>`;
 }
@@ -865,6 +943,6 @@ $('#hTempo').onchange = e => setTempo(+e.target.value);
 /* ---------------- boot ---------------- */
 window.TOMAPP = {get PJ(){ return PJ; }, onMidi, seq, UI, timeline, padHit};
 buildFP(); render();
-(async () => { const files = await TOMROM.load(); if (files) try { const r = TOMROM.build(files); if (r.carts.length){ ROM = r; assignSounds(); render(); } } catch(e){} if (!ROM.carts.length) $('#romgate').classList.add('show'); })();
+(async () => { const files = await TOMROM.load(); if (files) try { FILES = files; await rebuild(false); } catch(e){} if (!ROM.carts.length) $('#romgate').classList.add('show'); })();
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
 })();

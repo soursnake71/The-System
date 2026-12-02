@@ -68,35 +68,108 @@ const TOMROM = (() => {
     return files;
   }
 
-  // files: {name: Uint8Array} -> carts [{name, file, sounds}]
+  // Intel HEX -> bytes (EPROM programmer dumps)
+  function parseHex(text){
+    const out = []; let base = 0, top = 0;
+    for (const line of text.split(/\r?\n/)){
+      if (line[0] !== ':') continue;
+      const b = line.slice(1).match(/../g).map(x => parseInt(x, 16)), n = b[0], addr = b[1] << 8 | b[2], ty = b[3];
+      if (ty === 0){ for (let i = 0; i < n; i++){ out[base + addr + i] = b[4 + i]; } top = Math.max(top, base + addr + n); }
+      else if (ty === 2) base = (b[4] << 8 | b[5]) << 4; else if (ty === 4) base = (b[4] << 8 | b[5]) << 16; else if (ty === 1) break;
+    }
+    const r = new Uint8Array(top).fill(0xFF); out.forEach((v, i) => { if (v != null) r[i] = v; }); return r;
+  }
+  const isChip = (img, base) => base < img.length && !!chipHeader(img, base);
+  // raw headerless companded sound: trim erased (FF) / silent padding at the end
+  function rawSound(img){ let e = img.length; while (e > 0 && (img[e - 1] === 0xFF || img[e - 1] === 0x00 || img[e - 1] === 0x80)) e--; return e > 32 ? img.slice(0, e + 4) : null; }
+
+  /* files: {name: Uint8Array | string} -> {carts:[{id, name, file, sounds:[{bytes, name, flags}]}], firmware}
+     Accepts: TOM16.bin bank (16 x 64 KB), any multiple of 64 KB (a bank of carts), 64 KB carts (CS6 + CS3),
+     single 32 KB chips (paired again when named cs6/cs3 or i610/i611), 8/16 KB chips, Intel HEX, and headerless raw
+     sound dumps (8-bit AM6070 data). A '__meta.json' entry holds names for user-built carts. */
   function build(files){
-    const byBase = {}; for (const [k, v] of Object.entries(files)){ const b = k.split('/').pop().replace(/\.bin$/i, ''); byBase[b.toLowerCase()] = v; }
-    let slots = [];
-    const big = byBase['tom16'];
-    if (big && big.length >= 0x100000){
-      for (let s = 0; s < 16; s++){
-        const img = big.subarray(s * 0x10000, (s + 1) * 0x10000);
-        if (s === 10){ slots.push({name:'Drumware 808', file:'dw80832k', img:img.subarray(0, 0x8000)}); slots.push({name:'808 Open Hat', file:'TR8OHcs3', img:img.subarray(0x8000)}); }
-        else slots.push({name:SLOTS[s][1], file:SLOTS[s][0], img});
-      }
-    } else {
-      for (const [f, nm] of SLOTS){
-        if (f.includes('+')){ const [a, b] = f.split('+'); if (byBase[a.toLowerCase()]) slots.push({name:'Drumware 808', file:a, img:byBase[a.toLowerCase()]}); if (byBase[b.toLowerCase()]) slots.push({name:'808 Open Hat', file:b, img:byBase[b.toLowerCase()]}); continue; }
-        if (byBase[f.toLowerCase()]) slots.push({name:nm, file:f, img:byBase[f.toLowerCase()]});
-      }
-      // any other cart-looking images
-      for (const [b, img] of Object.entries(byBase)) if (!slots.some(s => s.file.toLowerCase() === b) && (img.length === 0x10000 || img.length === 0x8000) && b !== 'tomv16' && b !== 'tom16') slots.push({name:b, file:b, img});
+    let meta = {}; try { meta = JSON.parse(files['__meta.json'] || '{}'); } catch(e){}
+    const known = {}; for (const [f, nm] of SLOTS) known[f.toLowerCase()] = nm; known['dw80832k'] = 'Drumware 808'; known['tr8ohcs3'] = '808 Open Hat';
+    const carts = [], raws = []; let firmware = null;
+    const add = (id, name, file, img) => {
+      const sounds = parseCart(img); if (!sounds.length) return false;
+      const m = meta[id] || {};
+      carts.push({id, name:m.name || name, file, user:!!m.user, sounds:sounds.slice(0, 8).map((x, i) => ({...x, name:(m.sounds && m.sounds[i]) || (file === 'TOMinbth' ? INTERNAL[i] : 'Sound ' + (i + 1))}))});
+      return true;
+    };
+    const imgs = [];
+    for (const [k, v] of Object.entries(files)){
+      if (k === '__meta.json') continue;
+      let img = v; if (typeof v === 'string') continue;
+      const name = k.split('/').pop(), base = name.replace(/\.(bin|rom|hex|raw|snd|ic\d+|u\d+)$/i, ''), lb = base.toLowerCase();
+      if (/\.hex$/i.test(name)) img = parseHex(new TextDecoder().decode(v));
+      if (/\.(txt|bat|md|pdf|jpg|png)$/i.test(name)) continue;
+      if (lb === 'tomv16' || (img.length === 0x4000 && img[0] === 0xED && img[1] === 0x56)){ firmware = img; continue; }
+      imgs.push({key:k, base, lb, img});
     }
-    const carts = [];
-    for (const s of slots){
-      // single 32 KB carts holding CS3 only: put the image in the second chip position
-      let img = s.img;
-      if (img.length === 0x8000 && !chipHeader(img, 0)) continue;
-      const sounds = parseCart(img);
-      if (sounds.length) carts.push({name:s.name, file:s.file, sounds:sounds.map((x, i) => ({...x, name:s.file === 'TOMinbth' ? INTERNAL[i] || 'Sound ' + (i + 1) : 'Sound ' + (i + 1)}))});
+    // pair separate chip dumps of one cart
+    const chipTag = /[\s_.-]*(cs ?6|cs ?3|i ?610|i ?611)$/i;
+    const pairs = {};
+    for (const x of imgs) if (x.img.length <= 0x8000 && chipTag.test(x.lb) && !known[x.lb]){ const root = x.lb.replace(chipTag, ''), hi = /3|611/.test(x.lb.match(chipTag)[1]); (pairs[root] = pairs[root] || {})[hi ? 'b' : 'a'] = x; x.paired = root; }
+    for (const [root, pr] of Object.entries(pairs)){
+      const img = new Uint8Array(0x10000).fill(0xFF); if (pr.a) img.set(pr.a.img.subarray(0, 0x8000)); if (pr.b) img.set(pr.b.img.subarray(0, 0x8000), 0x8000);
+      const nm = (pr.a || pr.b).base.replace(chipTag, '');
+      if (!add('pair:' + root, known[root] || nm, nm, img)) [pr.a, pr.b].forEach(x => x && (x.paired = null));
     }
-    const fw = byBase['tomv16'] || null;
-    return {carts, firmware:fw};
+    for (const x of imgs){
+      if (x.paired) continue;
+      const {img, lb, base, key} = x;
+      if (img.length >= 0x20000 && img.length % 0x10000 === 0){
+        const isTom16 = lb === 'tom16' && img.length === 0x100000;
+        for (let s = 0; s < img.length / 0x10000; s++){
+          const c = img.subarray(s * 0x10000, (s + 1) * 0x10000);
+          if (isTom16 && s === 10){ add(key + '#10a', 'Drumware 808', 'dw80832k', c.subarray(0, 0x8000)); add(key + '#10b', '808 Open Hat', 'TR8OHcs3', c.subarray(0x8000)); continue; }
+          add(key + '#' + s, isTom16 ? SLOTS[s][1] : base + ' #' + (s + 1), isTom16 ? SLOTS[s][0] : base, c);
+        }
+        continue;
+      }
+      if (isChip(img, 0) || isChip(img, 0x8000)){ add(key, known[lb] || base, base, img); continue; }
+      const r = rawSound(img); if (r) raws.push({key, name:base, bytes:r});
+    }
+    for (let i = 0; i < raws.length; i += 8){
+      const grp = raws.slice(i, i + 8);
+      carts.push({id:'raw:' + grp[0].key, name:'Raw sounds' + (raws.length > 8 ? ' ' + (i / 8 + 1) : ''), file:'raw', raw:true, sounds:grp.map(r => ({bytes:r.bytes, name:r.name, flags:0}))});
+    }
+    // internal set first, then the TOM16 order, then the rest as loaded
+    const order = c => { const k = SLOTS.findIndex(([f]) => f === c.file || f.startsWith(c.file + '+') || f.endsWith('+' + c.file)); return c.file === 'TOMinbth' ? -1 : k >= 0 ? k : 100 + (c.user ? 50 : 0); };
+    const seen = new Set(), uniq = [];
+    for (const c of carts.sort((a, b) => order(a) - order(b))){ const sig = c.sounds.map(s => s.bytes.length + ':' + Array.from(s.bytes.subarray(0, 24)).join('.')).join(','); if (seen.has(sig)) continue; seen.add(sig); uniq.push(c); }
+    return {carts:uniq, firmware};
+  }
+
+  // linear (-1..1) -> AM6070 byte, nearest code
+  const SORTED = [...LAW.keys()].sort((a, b) => LAW[a] - LAW[b]);
+  function encode(x){
+    let lo = 0, hi = 255; while (hi - lo > 1){ const m = (lo + hi) >> 1; if (LAW[SORTED[m]] < x) lo = m; else hi = m; }
+    const a = SORTED[lo], b = SORTED[hi]; return Math.abs(LAW[a] - x) <= Math.abs(LAW[b] - x) ? a : b;
+  }
+  const CHIP_DATA = 0x8000 - 0x100;
+  // build a 64 KB cart image (CS6 then CS3) from up to 8 companded sounds, with headers the firmware reads
+  function makeCart(list){
+    const img = new Uint8Array(0x10000), L = list.slice(0, 8).map(b => ({b, len:Math.min(b.length + (b.length & 1), CHIP_DATA)}));
+    const sum = a => a.reduce((x, e) => x + e.len, 0);
+    // keep the order (chip 0 then chip 1, as the firmware numbers the voices); reorder only if no split fits
+    let chips = null;
+    for (let k = L.length; k >= 0 && !chips; k--) if (sum(L.slice(0, k)) <= CHIP_DATA && sum(L.slice(k)) <= CHIP_DATA) chips = [L.slice(0, k), L.slice(k)];
+    if (!chips){ chips = [[], []]; for (const e of [...L].sort((x, y) => y.len - x.len)){ const c = sum(chips[0]) + e.len <= CHIP_DATA ? 0 : sum(chips[1]) + e.len <= CHIP_DATA ? 1 : -1; if (c < 0) throw new Error(`Cart full: these sounds take ${sum(L)} bytes, a cart holds ${2 * CHIP_DATA} (2 chips x ${CHIP_DATA}). Swap a long sound for a shorter one.`); chips[c].push(e); } makeCart.reordered = true; } else makeCart.reordered = false;
+    for (let c = 0; c < 2; c++){
+      const base = c * 0x8000, nib = [0, 5, 10, chips[c].length]; let at = 0x100;
+      for (const e of chips[c]){ e.at = at; at += e.len; const w = e.at >> 1, l = e.len >> 1; for (const v of [w, l]) for (let k = 0; k < 4; k++) nib.push(v >> (4 * k) & 15); nib.push(0); }
+      nib.forEach((n, k) => { img[base + 1 + 2 * k] = n; });
+      for (const e of chips[c]) img.set(e.b.subarray(0, e.len), base + e.at);
+    }
+    return img;
+  }
+  // mono Float32Array at the voice clock -> companded bytes, silent tail
+  function encodeSound(f32, maxBytes = CHIP_DATA - 8){
+    const n = Math.min(f32.length, maxBytes), out = new Uint8Array(n + 4);
+    for (let i = 0; i < n; i++) out[i] = encode(Math.max(-1, Math.min(1, f32[i])));
+    return out;
   }
 
   // IndexedDB persistence of the raw files (never uploaded anywhere)
@@ -106,13 +179,17 @@ const TOMROM = (() => {
   async function load(){ try { const db = await idb(); return await new Promise(res => { const r = db.transaction('f').objectStore('f').get('files'); r.onsuccess = () => res(r.result || null); r.onerror = () => res(null); }); } catch(e){ return null; } }
   async function clear(){ const db = await idb(); return new Promise(res => { const t = db.transaction('f', 'readwrite'); t.objectStore('f').delete('files'); t.oncomplete = res; }); }
 
+  const AUDIO = /\.(wav|wave|aif|aiff|aifc|mp3|ogg|oga|opus|flac|m4a|aac|webm|caf)$/i;
+  // -> {files: ROM images, audio: [{name, buf}]}
   async function fromFileList(list){
-    const files = {};
+    const files = {}, audio = [];
     for (const f of list){
       const buf = await f.arrayBuffer();
-      if (/\.zip$/i.test(f.name)) Object.assign(files, await unzip(buf)); else files[f.name] = new Uint8Array(buf);
+      if (/\.zip$/i.test(f.name)){ for (const [k, v] of Object.entries(await unzip(buf))){ if (AUDIO.test(k)) audio.push({name:k.split('/').pop(), buf:v.buffer.slice(v.byteOffset, v.byteOffset + v.length)}); else files[k] = v; } }
+      else if (AUDIO.test(f.name) || (f.type && f.type.startsWith('audio/'))) audio.push({name:f.name, buf});
+      else files[f.name] = new Uint8Array(buf);
     }
-    return files;
+    return {files, audio};
   }
-  return {LAW, SLOTS, INTERNAL, parseCart, chipHeader, unzip, build, save, load, clear, fromFileList};
+  return {LAW, SLOTS, INTERNAL, parseCart, chipHeader, unzip, build, save, load, clear, fromFileList, makeCart, encodeSound, encode, parseHex};
 })();
