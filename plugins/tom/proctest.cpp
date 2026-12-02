@@ -114,7 +114,7 @@ int main(int argc, char** argv) {
         if (auto* tc = dynamic_cast<juce::TabbedComponent*>(find(ed, [](juce::Component* c) { return dynamic_cast<juce::TabbedComponent*>(c) != nullptr; }))) {
             tc->setCurrentTabIndex(1); shot("tom_mixer.png"); tc->setCurrentTabIndex(3); shot("tom_random.png"); tc->setCurrentTabIndex(0); }
         if (auto* lp = dynamic_cast<omega::Loupe*>(find(ed, [](juce::Component* c) { return dynamic_cast<omega::Loupe*>(c) != nullptr; }))) {
-            lp->setActive(true); lp->openAt({268.f / 600.f * ed->getWidth(), 262.f / 331.f * ed->getWidth() * 331.f / 600.f}); shot("tom_zoom.png"); lp->setActive(false);
+            lp->setActive(true); { const auto u = Faceplate::warp(268, 262); const float fw = (float) ed->getWidth(); lp->openAt({u.x * fw, u.y * fw * Faceplate::FACE_H / Faceplate::FACE_W}); } shot("tom_zoom.png"); lp->setActive(false);
             std::printf("  ZOOM lens drawn (tom_zoom.png)\n"); }
         // FOLD: only the faceplate, fitted to the window
         q->uiFolded = true; ed->setSize(1000, 460); ed->resized(); shot("tom_fold.png");

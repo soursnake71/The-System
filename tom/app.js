@@ -493,10 +493,20 @@ const LEDS = {pattern:[175, 52], song:[261, 52], control:[345, 54], cart:[188, 2
 const ROWY = [91, 100, 109, 118, 127, 136, 146, 155, 164, 174, 183, 193, 202];
 const PADX = [227, 268, 312, 353, 395, 438, 480, 523];
 const KEYS = [['1', 405, 91], ['2', 434, 91], ['3', 462, 91], ['4', 405, 118], ['5', 434, 118], ['6', 462, 118], ['7', 405, 146], ['8', 434, 146], ['9', 462, 146], ['<', 405, 173], ['0', 434, 173], ['>', 462, 173]];
-const pct = (x, y) => `left:${x / 6}%;top:${y / 3.31}%`;
+// The faceplate photo was straightened (perspective-corrected and cropped to the housing). Every position on it is
+// written in the original photo's 600 x 331 units and goes through the same homography to the straight image.
+const FACE = {w:1800, h:916, H:[[0.001801397422, 8.7809512e-05, -0.048019708641], [-3.0839399e-05, 0.003664863858, -0.069696448602], [-3.0839399e-05, 0.000180510605, 1.0]]};
+function warp(x, y){ const m = FACE.H, d = m[2][0] * x + m[2][1] * y + m[2][2]; return [(m[0][0] * x + m[0][1] * y + m[0][2]) / d, (m[1][0] * x + m[1][1] * y + m[1][2]) / d]; }
+// sizes: the straight image spans about 562 x 286 of those units
+const SX = 100 / 562, SY = 100 / 286;
+const pct = (x, y) => { const [u, v] = warp(x, y); return `left:${(u * 100).toFixed(3)}%;top:${(v * 100).toFixed(3)}%`; };
 function buildFP(){
   const fp = $('#fp');
-  const hs = (name, [x, y, w, hgt], fn, cls = '') => { const e = h('div', {className:'hs ' + cls, title:name, style:`${pct(x, y)};width:${w / 6}%;height:${hgt / 3.31}%`});
+  { // the 2-digit display (photo units 404..463 x 54..73) and the Master Volume knob (518, 87)
+    const [a0, b0] = warp(404, 54), [a1, b1] = warp(463, 73), [kx, ky] = warp(518, 87), d = $('#disp').style, k = $('#knob').style;
+    Object.assign(d, {left:a0 * 100 + '%', top:b0 * 100 + '%', width:(a1 - a0) * 100 + '%', height:(b1 - b0) * 100 + '%'});
+    Object.assign(k, {left:kx * 100 + '%', top:ky * 100 + '%', width:22 * SX * 1.4 + '%'}); }
+  const hs = (name, [x, y, w, hgt], fn, cls = '') => { const e = h('div', {className:'hs ' + cls, title:name, style:`${pct(x, y)};width:${w * SX}%;height:${hgt * SY}%`});
     let rep = 0;
     e.addEventListener('pointerdown', ev => { ev.preventDefault(); e.classList.add('dn'); ensureAudio(); fn(ev, true); if (/tempo/i.test(name)){ rep = setTimeout(function r(){ fn(ev, true); rep = setTimeout(r, 70); }, 400); } });
     const up = ev => { e.classList.remove('dn'); clearTimeout(rep); fn(ev, false); };
@@ -656,7 +666,7 @@ function fpRender(){
   const inst = slotLabel(UI.inst);
   document.querySelectorAll('#bigpads button').forEach((b, k) => { const i = PJ.bank * 8 + k; b.textContent = SNDNAME[i] || (PJ.bank > 0 ? 'Trigger Out' : INST_NAMES[i]); });
   $('#fpinfo').innerHTML = `<span><b>${UI.mode.toUpperCase()}</b> · ${ROWS[UI.mode][UI.row]}</span><span>Pattern <b>${PJ.pat}</b></span><span>Song <b>${PJ.song}</b></span><span>Instrument <b>${inst}</b></span><span>Bank <b>${String(PJ.bank).padStart(2, '0')} ${bankName(PJ.bank)}</b> of ${NB()}</span>` + (UI.reverseArm ? '<span><b>REVERSE armed</b></span>' : '');
-  $('#bPlay').classList.toggle('on', seq.playing); $('#bPlay').textContent = seq.playing ? '■ Stop' : '▶ Play'; $('#bRec').classList.toggle('on', seq.rec);
+  $('#bPlay').classList.toggle('on', seq.playing); $('#bPlay').textContent = seq.playing ? '■' : '▶'; $('#bRec').classList.toggle('on', seq.rec);
 }
 function status(){ $('#stat').textContent = (ctx ? (ctx.sampleRate / 1000).toFixed(1) + ' kHz' : 'audio off') + ' · ' + (midi ? 'MIDI ' + midi.inputs.size + '/' + midi.outputs.size : 'MIDI off') + (PJ.midi.clockIn ? ' · ext clock' : ''); }
 setInterval(() => { if (seq.playing){ fpRender(); if (UI.tab === 'pattern') drawPlayhead(); } }, 60);
@@ -790,7 +800,7 @@ function cartWav(si){
 /* ---------------- panels ---------------- */
 const TABS = [['pattern', 'Pattern'], ['song', 'Song'], ['kit', 'Kit'], ['mixer', 'Mixer'], ['fx', 'FX'], ['random', 'Random'], ['midi', 'MIDI'], ['files', 'Files'], ['about', 'Info']];
 function render(){ fpRender(); renderTabs(); renderPanel(); status(); $('#hTempo').value = PJ.tempo; knobDraw(); }
-function renderTabs(){ const n = $('#tabs'); n.innerHTML = ''; for (const [k, t] of TABS) n.append(h('button', {className:UI.tab === k ? 'on' : '', on:{click:() => { UI.tab = k; renderTabs(); renderPanel(); }}}, t)); }
+function renderTabs(){ if (window.Lay) Lay.keys(); }
 function renderIfTab(t){ if (UI.tab === t) renderPanel(); }
 const sel = (opts, val, onch) => { const s = h('select', {on:{change:e => onch(e.target.value)}}); for (const o of opts){ const [v, t] = Array.isArray(o) ? o : [o, o]; s.append(h('option', {value:v, selected:String(v) === String(val)}, t)); } return s; };
 const num = (val, min, max, onch, step = 1) => h('input', {type:'number', min, max, step, value:val, on:{change:e => onch(clamp(+e.target.value, min, max))}});
@@ -801,6 +811,7 @@ const btn = (t, f, on) => h('button', {className:on ? 'on' : '', on:{click:f}}, 
 function renderPanel(){
   const P = $('#panel'); P.innerHTML = '';
   ({pattern:panelPattern, song:panelSong, kit:panelKit, fx:panelFx, random:panelRandom, mixer:panelMixer, midi:panelMidi, files:panelFiles, about:panelAbout})[UI.tab](P);
+  if (window.Lay) Lay.paginate();             // no scrolling: pour the page onto numbered pages
 }
 let gridCells = null;
 function panelPattern(P){
@@ -1152,8 +1163,10 @@ $('#bRec').onclick = () => { ensureAudio(); seq.rec = !seq.rec; if (seq.rec && !
 $('#hTempo').onchange = e => setTempo(+e.target.value);
 
 /* ---------------- boot ---------------- */
-window.TOMAPP = {get PJ(){ return PJ; }, onMidi, seq, UI, timeline, padHit};
-buildFP(); render();
+window.TOMAPP = {warp, FACE, get PJ(){ return PJ; }, onMidi, seq, UI, timeline, padHit};
+// the layout (layout.js): the rail's view keys open the pages; 'machine' is the TOM itself
+if (window.Lay){ if (Lay.view !== 'machine') UI.tab = Lay.view; Lay.onShow = v => { if (v !== 'machine'){ UI.tab = v; renderPanel(); } fpRender(); }; }
+buildFP(); render(); if (window.Lay){ Lay.layout(); renderPanel(); }
 // ZOOM: the same magnifier as the other Omega apps (loupe.js): tap the faceplate or a page to see it 3x and use it there
 // FOLD: only the TOM, fitted to the screen (remembered); EXPAND brings the rest back. ZOOM works folded too.
 function setFold(on){ document.body.classList.toggle('folded', on); try { localStorage.setItem('tom-fold', on ? '1' : '0'); } catch(e){} if (window.OmegaLoupe) OmegaLoupe.close(); dispatchEvent(new Event('resize')); }
@@ -1163,9 +1176,9 @@ $('#bExpand').onclick = () => setFold(false);
 $('#bZoomF').addEventListener('pointerup', e => { e.preventDefault(); if (window.OmegaLoupe) OmegaLoupe.setActive(!OmegaLoupe.active); });
 try { if (localStorage.getItem('tom-fold') === '1') document.body.classList.add('folded'); } catch(e){}
 // everything under the top bar can be magnified: the faceplate, the big pads, the tabs and the open page
-if (window.OmegaLoupe) OmegaLoupe.attach({button:$('#bZoom'), root:document.querySelector('main'), avoid:document.querySelector('header'),
+if (window.OmegaLoupe) OmegaLoupe.attach({button:$('#bZoom'), root:$('#stage'), avoid:$('#rail'),
   onChange:on => $('#bZoomF').classList.toggle('on', on),
-  pick:e => document.querySelector('main').contains(e.target) ? document.querySelector('main') : null});
+  pick:e => $('#stage').contains(e.target) ? $('#stage') : null});
 (async () => { const files = await TOMROM.load(); if (files) try { FILES = files; await rebuild(false); } catch(e){} if (!ROM.carts.length) $('#romgate').classList.add('show'); })();
 if ('serviceWorker' in navigator && !window.AndroidTom) navigator.serviceWorker.register('sw.js').catch(() => {});
 })();

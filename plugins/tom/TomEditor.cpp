@@ -76,7 +76,7 @@ void Faceplate::timerCallback() {
 void Faceplate::mouseDown(const juce::MouseEvent& e) {
     const auto p = e.position;
     for (auto& s : SPOTS) {
-        const auto c = px(s.x, s.y); const float w = s.w / 600.f * (float) getWidth() * 0.6f, h = s.h / 331.f * (float) getHeight() * 0.6f;
+        const auto c = px(s.x, s.y); const float w = s.w / 562.f * (float) getWidth() * 0.6f, h = s.h / 286.f * (float) getHeight() * 0.6f;
         if (std::abs(p.x - c.x) <= w && std::abs(p.y - c.y) <= h) {
             if (juce::String(s.id) == "knob") { dragKnob = true; dragStart = p.y; masterStart = proc.value("master"); return; }
             held = s.id; press(held); return;
@@ -160,13 +160,13 @@ void TomEditor::resized() {
     expandBtn.setVisible(folded); zoomFoldBtn.setVisible(folded);
     if (folded) {
         // the whole faceplate, as big as the window allows, centred
-        const double s = juce::jmin(r.getWidth() / 600.0, r.getHeight() / 331.0);
-        face.setBounds(juce::Rectangle<int>(juce::roundToInt(600 * s), juce::roundToInt(331 * s)).withCentre(r.getCentre()));
+        const double s = juce::jmin(r.getWidth() / (double) Faceplate::FACE_W, r.getHeight() / (double) Faceplate::FACE_H);
+        face.setBounds(juce::Rectangle<int>(juce::roundToInt(Faceplate::FACE_W * s), juce::roundToInt(Faceplate::FACE_H * s)).withCentre(r.getCentre()));
         expandBtn.setBounds(r.getRight() - 84, r.getBottom() - 30, 80, 26); zoomFoldBtn.setBounds(r.getRight() - 84, r.getBottom() - 60, 80, 26);
         expandBtn.toFront(false); zoomFoldBtn.toFront(false);
         return;
     }
-    face.setBounds(r.removeFromTop(juce::roundToInt(r.getWidth() * 331.0 / 600.0)));
+    face.setBounds(r.removeFromTop(juce::roundToInt(r.getWidth() * (double) Faceplate::FACE_H / Faceplate::FACE_W)));
     auto st = r.removeFromBottom(28);
     diceBtn.setBounds(st.removeFromRight(80).reduced(2)); zoomBtn.setBounds(st.removeFromRight(70).reduced(2)); foldBtn.setBounds(st.removeFromRight(64).reduced(2));
     status.setBounds(st.reduced(8, 0));
