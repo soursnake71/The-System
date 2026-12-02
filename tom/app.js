@@ -39,41 +39,76 @@ if (window.AndroidMidi && AndroidMidi.available()){
 
 /* ---------------- project state ---------------- */
 function freshProject(){
-  return {v:1, tempo:120, pat:0, song:0, cart:1, kitName:'Factory', kit:TOMP.kit('Factory'),
+  // v2: instruments are bank * 8 + pad; bank 0 is the internal set, banks 1.. are the cartridges listed in PJ.banks
+  return {v:2, tempo:120, pat:0, song:0, banks:[], bank:0, cartBank:1, kitName:'Factory', kit:TOMP.kit('Factory'),
     patterns:TOMP.demoPatterns(), songs:TOMP.demoSongs(),
     rec:{ec:5, metro:true, improv:0, stack:false, autoRepeat:false, quant:true, clickInst:5},
     fx:{revName:'1 Rev1 Hall', rev:{...TOMP.REV7['1 Rev1 Hall']}, tcName:'Dynamic 1/8 dot', tc:{...TOMP.TC2290['Dynamic 1/8 dot']}, revOn:true, tcOn:true},
     engine:{clock:25000, outFc:11500, circuit:true, drive:1.4, choke:true, master:0.8},
-    midi:{ch:1, mode:1, inId:'all', outId:'', notesOut:true, clockIn:0, clockOut:24, thru:false, learn:{}},
-    foot:0, sr:'auto', songLoop:false, cartId:''};
+    midi:{ch:1, mode:1, inId:'all', outId:'', notesOut:true, bankCh:false, clockIn:0, clockOut:24, thru:false, learn:{}},
+    foot:0, sr:'auto', songLoop:false};
 }
 let PJ;
 try { PJ = JSON.parse(localStorage.getItem('tom-project') || 'null'); } catch(e){ PJ = null; }
-if (!PJ || PJ.v !== 1) PJ = freshProject();
+if (!PJ || (PJ.v !== 1 && PJ.v !== 2)) PJ = freshProject();
 { const f = freshProject(); for (const k of Object.keys(f)) if (PJ[k] == null) PJ[k] = f[k]; for (const k of ['rec', 'fx', 'engine', 'midi']) PJ[k] = Object.assign({}, f[k], PJ[k]); PJ.fx.rev = Object.assign({}, f.fx.rev, PJ.fx.rev); PJ.fx.tc = Object.assign({}, f.fx.tc, PJ.fx.tc); }
 let saveT = 0; const save = () => { clearTimeout(saveT); saveT = setTimeout(() => { try { localStorage.setItem('tom-project', JSON.stringify(PJ)); } catch(e){} }, 400); };
 
 /* ---------------- ROMs ---------------- */
-let ROM = {carts:[], firmware:null}, FILES = {}, SND = new Array(16).fill(null), SNDNAME = new Array(16).fill('');
+let ROM = {carts:[], firmware:null}, FILES = {}, SND = [], SNDNAME = [];
+const MAXB = 32;                                   // up to 32 banks = 256 sounds
 function internalCart(){ return ROM.carts.find(c => c.file === 'TOMinbth') || ROM.carts[0]; }
 const cartById = id => ROM.carts.find(c => c.id === id);
-function curCart(){ const ic = internalCart(); let c = cartById(PJ.cartId); if (!c || c === ic) c = ROM.carts.find(x => x !== ic) || null; return c; }
-// a slot's sound: the kit's own choice ('cartId/index'), else internal 0-7 and the selected cartridge 8-15
-function slotSound(i){
-  const src = PJ.kit[i].src;
-  if (src){ const k = src.lastIndexOf('/'), c = cartById(src.slice(0, k)), sn = c && c.sounds[+src.slice(k + 1)]; if (sn) return {bytes:sn.bytes, name:sn.name, cart:c}; }
-  const c = i < 8 ? internalCart() : curCart(), sn = c && c.sounds[i & 7];
-  return sn ? {bytes:sn.bytes, name:i < 8 ? sn.name : (c.user || c.raw ? sn.name : c.name.replace(/^(SCI|Drumware) /, '') + ' ' + ((i & 7) + 1)), cart:c} : null;
+const NB = () => Math.max(1, PJ.banks.length);
+const bankCart = b => b === 0 ? internalCart() : cartById(PJ.banks[b]);
+const bankOf = id => { const ic = internalCart(); if (ic && id === ic.id) return 0; const b = PJ.banks.indexOf(id); return b > 0 ? b : -1; };
+const bankName = b => { if (b === 0) return 'Internal'; const c = bankCart(b); return c ? c.name : (PJ.banks[b] ? 'missing cart' : 'empty'); };
+function curCart(){ return PJ.bank > 0 ? bankCart(PJ.bank) || null : null; }
+// the kit has one entry per instrument; banks above 0 start from the preset's cartridge pads
+function kitOf(i){
+  if (!PJ.kit[i]){ const t = TOMP.kit(PJ.kitName || 'Factory')[i < 8 ? i : 8 + (i & 7)]; PJ.kit[i] = {...t}; }
+  return PJ.kit[i];
 }
+// every loaded cartridge gets a bank, in a fixed order saved with the project (so patterns keep their sounds)
+function syncBanks(){
+  const ic = internalCart();
+  if (!PJ.banks.length) PJ.banks = [ic ? ic.id : ''];
+  if (ic) PJ.banks[0] = ic.id;
+  for (const c of ROM.carts) if (c !== ic && !PJ.banks.includes(c.id) && PJ.banks.length < MAXB) PJ.banks.push(c.id);
+  if (!(PJ.bank < NB())) PJ.bank = 0;
+  if (!(PJ.cartBank >= 1 && PJ.cartBank < NB())) PJ.cartBank = 1;
+}
+// projects saved before banks: cart pads 8-15 played the one selected cartridge; give them that cartridge's bank
+function migrate(){
+  if (PJ.v !== 1) return;
+  syncBanks();
+  const b = PJ.cartId ? bankOf(PJ.cartId) : 1;
+  if (b > 1){
+    for (const p of PJ.patterns) if (p) for (const e of p.ev) if (e.i >= 8 && e.i < 16) e.i = b * 8 + (e.i - 8);
+    for (let k = 0; k < 8; k++){ PJ.kit[b * 8 + k] = PJ.kit[8 + k]; PJ.kit[8 + k] = null; }
+  }
+  if (b > 0) PJ.cartBank = b;
+  PJ.bank = 0; delete PJ.cartId; PJ.v = 2; save();
+}
+// a slot's sound: the kit's own choice ('cartId/index'), else pad (i & 7) of bank (i >> 3)
+function slotSound(i){
+  const src = kitOf(i).src;
+  if (src){ const k = src.lastIndexOf('/'), c = cartById(src.slice(0, k)), sn = c && c.sounds[+src.slice(k + 1)]; if (sn) return {bytes:sn.bytes, name:sn.name, cart:c}; }
+  const b = i >> 3, c = bankCart(b), sn = c && c.sounds[i & 7];
+  return sn ? {bytes:sn.bytes, name:b === 0 || c.user || c.raw ? sn.name : c.name.replace(/^(SCI|Drumware) /, '') + ' ' + ((i & 7) + 1), cart:c} : null;
+}
+const slotLabel = i => SNDNAME[i] || (i < 8 ? INST_NAMES[i] : 'B' + String(i >> 3).padStart(2, '0') + ' pad ' + ((i & 7) + 1));
 function assignSounds(){
-  for (let i = 0; i < 16; i++){ const x = slotSound(i); SND[i] = x ? x.bytes : null; SNDNAME[i] = x ? x.name : ''; }
-  if (node) for (let i = 0; i < 16; i++) node.port.postMessage({type:'snd', i, bytes:SND[i] || new Uint8Array(0)});
+  const n = NB() * 8, old = SND.length;
+  SND = new Array(n).fill(null); SNDNAME = new Array(n).fill('');
+  for (let i = 0; i < n; i++){ const x = slotSound(i); SND[i] = x ? x.bytes : null; SNDNAME[i] = x ? x.name : ''; }
+  if (node) for (let i = 0; i < Math.max(n, old); i++) node.port.postMessage({type:'snd', i, bytes:SND[i] || new Uint8Array(0)});
   $('#romgate').classList.toggle('show', !ROM.carts.length);
 }
 async function rebuild(persist){
   ROM = TOMROM.build(FILES);
   if (persist) try { await TOMROM.save(FILES); } catch(e){ toast('Could not store the ROMs in this browser'); }
-  if (!cartById(PJ.cartId) || cartById(PJ.cartId) === internalCart()){ const c = curCart(); PJ.cartId = c ? c.id : ''; }
+  if (ROM.carts.length){ migrate(); syncBanks(); save(); }
   assignSounds(); render();
 }
 async function importFiles(list){
@@ -112,7 +147,7 @@ async function importAudio(list){
     m[cartKey] = {name:cartKey.replace(/\.bin$/, ''), user:true, sounds:names}; setMeta(m);
     ROM = TOMROM.build(FILES); n++;
   }
-  if (n){ await rebuild(true); const c = cartById(cartKey); if (c){ PJ.cartId = c.id; assignSounds(); render(); } }
+  if (n){ await rebuild(true); const b = bankOf(cartKey); if (b > 0){ PJ.bank = PJ.cartBank = b; save(); render(); } }
   return n;
 }
 async function removeCart(c){
@@ -145,7 +180,7 @@ async function ensureAudio(){
   await ctx.audioWorklet.addModule('worklet.js');
   node = new AudioWorkletNode(ctx, 'tom-engine', {numberOfInputs:0, outputChannelCount:[2]});
   node.connect(ctx.destination);
-  node.port.onmessage = e => { const m = e.data; if (m.type === 'meter'){ $('#mL').style.width = Math.min(100, m.l * 100) + '%'; $('#mR').style.width = Math.min(100, m.r * 100) + '%'; meterMask = m.mask; } };
+  node.port.onmessage = e => { const m = e.data; if (m.type === 'meter'){ $('#mL').style.width = Math.min(100, m.l * 100) + '%'; $('#mR').style.width = Math.min(100, m.r * 100) + '%'; meterMask = m.act || []; } };
   node.port.postMessage(engineMsg());
   assignSounds(); status();
 }
@@ -154,7 +189,7 @@ document.addEventListener('pointerdown', () => { if (!ctx) ensureAudio(); }, {on
 
 /* hits: {i, l, tn, p, r} -> worklet at context time t */
 function hitParams(i, ov = {}){
-  const k = PJ.kit[i];
+  const k = kitOf(i);
   return {i, l:ov.l != null ? ov.l : k.vol, tn:ov.tn != null ? ov.tn : k.tn, p:ov.p != null ? ov.p : k.pan, r:ov.r != null ? ov.r : k.rev, rs:k.rs, ts:k.ts};
 }
 function sendHits(list){ if (!node || !list.length) return; node.port.postMessage({type:'hits', hits:list.map(x => ({...x.h, f:Math.round(x.t * ctx.sampleRate)}))}); }
@@ -221,7 +256,7 @@ function processTick(t){
   const list = c.at.get(seq.tick);
   if (list) for (const e of list){
     if (e._skip === seq.pass) continue;
-    let l = e.l, tn = e.tn != null ? e.tn : PJ.kit[e.i].tn;
+    let l = e.l, tn = e.tn != null ? e.tn : kitOf(e.i).tn;
     if (seq.vol < 7) l = Math.round(l * (seq.vol + 1) / 8);
     if (human && Math.random() * 100 < human){ tn = clamp(tn + (Math.random() < .5 ? -1 : 1), 0, 31); l = clamp(l + (Math.random() < .5 ? -1 : 1), 0, 7); }
     const hp = hitParams(e.i, {l, tn, p:e.p, r:e.r}); hits.push({t, h:hp}); midiNote(e.i, hp.l, t);
@@ -275,15 +310,15 @@ function addNote(i, tick, hp, exact){
   t = ((t % c.len) + c.len) % c.len;
   const p = c.p;
   if (!PJ.rec.stack) p.ev = p.ev.filter(e => !(e.t === t && e.i === i));
-  const e = {t, i, l:hp.l}; if (hp.tn !== PJ.kit[i].tn) e.tn = hp.tn; if (hp.p !== PJ.kit[i].pan) e.p = hp.p; if (hp.r !== PJ.kit[i].rev) e.r = hp.r;
+  const e = {t, i, l:hp.l}; if (hp.tn !== kitOf(i).tn) e.tn = hp.tn; if (hp.p !== kitOf(i).pan) e.p = hp.p; if (hp.r !== kitOf(i).rev) e.r = hp.r;
   if (t >= seq.tick || t < seq.tick - 2) e._skip = seq.pass;        // already heard live this pass
   p.ev.push(e); p.ev.sort((a, b) => a.t - b.t);
   if (!c.at.has(t)) c.at.set(t, []); c.at.get(t).push(e);
   save(); if (UI.tab === 'pattern') renderPanel();
 }
 function padHit(i, ov){
-  if (!SND[i] && i < 16){ if (i === 15 || (UI.cartPads && !SND[i])) triggerOut(); }
-  if (UI.reverseArm){ PJ.kit[i].rev = !PJ.kit[i].rev; UI.reverseArm = false; toast((SNDNAME[i] || 'Sound') + (PJ.kit[i].rev ? ' reversed' : ' forward')); save(); fpRender(); }
+  if (!SND[i] && i >= 8) triggerOut();             // an empty cart pad works as Trigger Out
+  if (UI.reverseArm){ kitOf(i).rev = !kitOf(i).rev; UI.reverseArm = false; toast((SNDNAME[i] || 'Sound') + (kitOf(i).rev ? ' reversed' : ' forward')); save(); fpRender(); }
   UI.inst = i;
   if (UI.mode === 'pattern' && UI.row === 3){ const p = getPat(PJ.pat); p.ev = p.ev.filter(e => e.i !== i); if (seq.cur && seq.cur.n === PJ.pat) startPatternKeep(); toast('Erased ' + (SNDNAME[i] || 'instrument')); save(); renderPanel(); }
   if (UI.mode === 'pattern' && (UI.row === 7 || UI.row === 8) && !seq.playing){ stepEdit(i, UI.row === 7); }
@@ -295,7 +330,7 @@ function padHit(i, ov){
 function startPatternKeep(){ const t = seq.tick; startPattern(seq.cur.n); seq.tick = Math.min(t, seq.cur.len - 1); }
 function stepEdit(i, insert){
   const p = getPat(PJ.pat), g = ecTicks(), t = (UI.step * g) % patLen(p);
-  if (insert){ if (!p.ev.some(e => e.t === t && e.i === i)) p.ev.push({t, i, l:PJ.kit[i].vol}); p.ev.sort((a, b) => a.t - b.t); }
+  if (insert){ if (!p.ev.some(e => e.t === t && e.i === i)) p.ev.push({t, i, l:kitOf(i).vol}); p.ev.sort((a, b) => a.t - b.t); }
   else p.ev = p.ev.filter(e => !(e.t === t && e.i === i));
   save(); renderPanel();
 }
@@ -305,8 +340,10 @@ function triggerOut(){ midiOutNote(PJ.midi.trigNote || 37, 127, 0); }
 let midi = null;
 const outPort = () => midi && PJ.midi.outId ? midi.outputs.get(PJ.midi.outId) : null;
 function perfTime(t){ if (!ctx || !t) return performance.now(); return performance.now() + (t - ctx.currentTime) * 1000; }
-function midiOutNote(n, v, t){ const o = outPort(); if (!o) return; const ch = (PJ.midi.ch - 1) & 15, ts = perfTime(t); try { o.send([0x90 | ch, n, v], ts); o.send([0x80 | ch, n, 0], ts + 30); } catch(e){} }
-function midiNote(i, l, t){ if (PJ.midi.notesOut) midiOutNote(TOMP.OUT_NOTE[i], Math.min(127, (l + 1) * 16 - 1), t); }
+function midiOutNote(n, v, t, chan){ const o = outPort(); if (!o) return; const ch = (chan != null ? chan : PJ.midi.ch - 1) & 15, ts = perfTime(t); try { o.send([0x90 | ch, n, v], ts); o.send([0x80 | ch, n, 0], ts + 30); } catch(e){} }
+// out: internal pads on their firmware notes, cart pads on the cart notes (48-60); with banks on channels, bank n is channel n + 1
+const outNote = i => TOMP.OUT_NOTE[i < 8 ? i : 8 + (i & 7)];
+function midiNote(i, l, t){ if (PJ.midi.notesOut) midiOutNote(outNote(i), Math.min(127, (l + 1) * 16 - 1), t, PJ.midi.bankCh ? (i >> 3) : null); }
 let clkDiv = 0;
 function midiClock(t){
   const o = outPort(); if (!o) return;
@@ -331,25 +368,31 @@ function onMidi(d){
   if (st >= 0xF0) return;
   const hi = st & 0xF0, ch = (st & 15) + 1;
   if (PJ.midi.mode === 3) return;                                         // MIDI off
-  if (PJ.midi.mode === 2 && ch !== PJ.midi.ch) return;                      // channel mode; mode 1 = omni
+  const byCh = PJ.midi.bankCh && (hi === 0x90 || hi === 0x80);
+  if (PJ.midi.mode === 2 && ch !== PJ.midi.ch && !byCh) return;            // channel mode; mode 1 = omni
   if (PJ.midi.thru){ const o = outPort(); if (o) try { o.send(d); } catch(e){} }
   if (hi === 0x90 && d[2] > 0){
     const n = d[1], v = d[2];
     // firmware 0x2367: level = vel >> 4, +1 below 7
     let l = (v >> 4) & 7; if (l < 7) l++;
-    if (n in TOMP.NOTE_MAP){ ensureAudio(); padHitMidi(TOMP.NOTE_MAP[n], {l}); return; }
-    if (n === 61){ PJ.kit[UI.inst].rev = !PJ.kit[UI.inst].rev; save(); return; }            // reverse key
-    if (n >= 62 && n <= 64){ PJ.kit[UI.inst].pan = n - 62; save(); renderIfTab('kit'); return; }   // pan L / C / R
+    if (n in TOMP.NOTE_MAP){
+      // firmware voices 0-7 are the internal set, 8-15 the cartridge: here the bank on the pads (or bank n on channel n + 1)
+      const v = TOMP.NOTE_MAP[n], b = byCh ? ch - 1 : v < 8 ? 0 : PJ.cartBank, i = byCh ? b * 8 + (v & 7) : v < 8 ? v : b * 8 + (v - 8);
+      if (b < NB()){ ensureAudio(); padHitMidi(i, {l}); }
+      return; }
+    if (n === 61){ kitOf(UI.inst).rev = !kitOf(UI.inst).rev; save(); return; }            // reverse key
+    if (n >= 62 && n <= 64){ kitOf(UI.inst).pan = n - 62; save(); renderIfTab('kit'); return; }   // pan L / C / R
     if (n >= 65 && n <= 96){ ensureAudio(); padHitMidi(UI.inst, {l, tn:n - 65}); return; }     // 32 tunings on 32 keys
     return;
   }
   if (hi === 0xC0){ if (UI.mode === 'song') PJ.song = d[1] % 100; else PJ.pat = d[1] % 100; fpRender(); renderPanel(); return; }
-  if (hi === 0xE0){ const b = d[1] | d[2] << 7; PJ.kit[UI.inst].tn = clamp(Math.round(b / 16383 * 31), 0, 31); save(); renderIfTab('kit'); return; }
+  if (hi === 0xE0){ const b = d[1] | d[2] << 7; kitOf(UI.inst).tn = clamp(Math.round(b / 16383 * 31), 0, 31); save(); renderIfTab('kit'); return; }
   if (hi === 0xB0){
     const cc = d[1], v = d[2];
     if (UI.learn){ PJ.midi.learn[cc] = UI.learn; toast('CC ' + cc + ' → ' + UI.learn); UI.learn = null; save(); renderPanel(); return; }
     if (PJ.midi.learn[cc]){ setLearn(PJ.midi.learn[cc], v / 127); return; }
-    if (cc === 7){ PJ.engine.master = v / 127; pushParams(); knobDraw(); }
+    if (cc === 0 || cc === 32){ if (v < NB()){ PJ.bank = v; if (v > 0) PJ.cartBank = v; save(); fpRender(); renderIfTab('kit'); } }      // bank select
+    else if (cc === 7){ PJ.engine.master = v / 127; pushParams(); knobDraw(); }
     else if (cc === 64 && v >= 64) footswitch();
     else if (cc === 120 || cc === 123){ if (node) node.port.postMessage({type:'panic'}); }
   }
@@ -376,7 +419,7 @@ function footswitch(){
   switch (PJ.foot){
     case 0: seq.playing ? stop() : play(); break;
     case 1: PJ.pat = (PJ.pat + 1) % 100; break;
-    case 2: UI.cartPads = !UI.cartPads; break;
+    case 2: nextBank(1); break;
     case 3: PJ.song = (PJ.song + 1) % 100; break;
     case 4: setTempo(PJ.tempo + 1); break;
     case 5: setTempo(PJ.tempo - 1); break;
@@ -395,19 +438,19 @@ const LEARN = {
   'Output filter': v => { PJ.engine.outFc = Math.round(3000 + v * 15000); pushParams(); }
 };
 for (let i = 0; i < 8; i++){
-  LEARN[INST_NAMES[i] + ' tune'] = v => { PJ.kit[i].tn = Math.round(v * 31); save(); };
-  LEARN[INST_NAMES[i] + ' volume'] = v => { PJ.kit[i].vol = Math.round(v * 7); save(); };
-  LEARN[INST_NAMES[i] + ' REV7 send'] = v => { PJ.kit[i].rs = v; pushParams(); };
-  LEARN[INST_NAMES[i] + ' TC send'] = v => { PJ.kit[i].ts = v; pushParams(); };
+  LEARN[INST_NAMES[i] + ' tune'] = v => { kitOf(i).tn = Math.round(v * 31); save(); };
+  LEARN[INST_NAMES[i] + ' volume'] = v => { kitOf(i).vol = Math.round(v * 7); save(); };
+  LEARN[INST_NAMES[i] + ' REV7 send'] = v => { kitOf(i).rs = v; pushParams(); };
+  LEARN[INST_NAMES[i] + ' TC send'] = v => { kitOf(i).ts = v; pushParams(); };
 }
 function setLearn(k, v){ if (LEARN[k]) LEARN[k](v); clearTimeout(setLearn.t); setLearn.t = setTimeout(() => renderPanel(), 120); }
 
 /* ---------------- faceplate ---------------- */
-const UI = {mode:'pattern', row:0, buf:'', inst:0, cartPads:false, reverseArm:false, tab:'pattern', step:0, learn:null, dispOverride:null, res:16, lvl:7, songStep:0, metroAlways:false};
+const UI = {mode:'pattern', row:0, buf:'', inst:0, reverseArm:false, tab:'pattern', step:0, learn:null, dispOverride:null, res:16, lvl:7, songStep:0, metroAlways:false};
 const ROWS = {
   pattern:['Pattern Number', 'Metronome', 'Error Correct', 'Erase Instrument', 'Improv', 'Stack', 'Reframe', 'Insert', 'Delete', 'Number of Measures', 'Time Signature', 'Copy/Append to', 'Erase Pattern'],
   song:['Song Number', 'Pattern Number', 'Sub Song Number', 'Start Repeat', 'End Repeat/Number', 'Tempo Change', 'Volume Change', 'Step Number', 'Delete', 'Initial Tempo', 'Human Factor', 'Copy/Append to', 'Erase Song'],
-  control:['Instrument Tuning', 'Instrument Volume', 'Instrument Pan', 'Auto Repeat', 'Memory Status', 'Programmable Footswitch', 'Tape Load/Save', 'External Clock In', 'Clock Out', 'MIDI Channel Select', 'MIDI Mode', 'Data Dump', 'Options (cartridge)']};
+  control:['Instrument Tuning', 'Instrument Volume', 'Instrument Pan', 'Auto Repeat', 'Memory Status', 'Programmable Footswitch', 'Tape Load/Save', 'External Clock In', 'Clock Out', 'MIDI Channel Select', 'MIDI Mode', 'Data Dump', 'Options (bank)']};
 const EXEC = {pattern:[3, 11, 12], song:[3, 8, 11, 12], control:[6, 11]};
 const CLK_IN = [0, 24, 48, 96], CLK_OUT = [0, 0.5, 1, 1.5, 2, 3, 4, 6, 8, 12, 24];
 // 7-segment codes from the firmware font at 0x3320 (gfedcba): 0-9, blank, n, o, P, -, F, i, L, r, C, ...
@@ -417,8 +460,8 @@ function rowValue(){
   if (m === 'pattern') return [PJ.pat, PJ.rec.metro ? 1 : 0, TOMP.EC[PJ.rec.ec], 'E ', PJ.rec.improv, PJ.rec.stack ? 1 : 0, (UI.reframe || 0), UI.step + 1, UI.step + 1, p.meas, p.sig[0], UI.target != null ? UI.target : '--', 'E '][r];
   if (m === 'song'){ const s = PJ.songs[PJ.song], st = s && s.steps[UI.songStep];
     return [PJ.song, st && st.k === 'p' ? st.n : '--', st && st.k === 'sub' ? st.n : '--', 'E ', st && st.k === 'end' ? st.n : '--', st && st.k === 'tempo' ? st.v : '--', st && st.k === 'vol' ? st.v : '--', UI.songStep + 1, 'E ', s ? s.tempo : PJ.tempo, s ? s.human : 0, UI.target != null ? UI.target : '--', 'E '][r]; }
-  const k = PJ.kit[UI.inst];
-  return [k.tn, k.vol, ['L ', 'C ', 'r '][k.pan], PJ.rec.autoRepeat ? 1 : 0, Math.min(99, Math.round(memUsed() / 2300 * 100)), PJ.foot, 'tP', PJ.midi.clockIn, PJ.midi.clockOut === 0.5 ? '.5' : PJ.midi.clockOut === 1.5 ? '1.' : PJ.midi.clockOut, PJ.midi.ch, PJ.midi.mode, 'd ', Math.max(0, ROM.carts.indexOf(curCart()))][r];
+  const k = kitOf(UI.inst);
+  return [k.tn, k.vol, ['L ', 'C ', 'r '][k.pan], PJ.rec.autoRepeat ? 1 : 0, Math.min(99, Math.round(memUsed() / 2300 * 100)), PJ.foot, 'tP', PJ.midi.clockIn, PJ.midi.clockOut === 0.5 ? '.5' : PJ.midi.clockOut === 1.5 ? '1.' : PJ.midi.clockOut, PJ.midi.ch, PJ.midi.mode, 'd ', PJ.bank][r];
 }
 function memUsed(){ return PJ.patterns.reduce((a, p) => a + (p ? p.ev.length : 0), 0) + PJ.songs.reduce((a, s) => a + (s ? s.steps.length : 0), 0); }
 function dispText(){
@@ -455,11 +498,12 @@ function buildFP(){
   hs('Function select up', FP.up, (e, d) => d && moveRow(-1));
   hs('Function select down', FP.down, (e, d) => d && moveRow(1));
   hs('Reverse', FP.reverse, (e, d) => { if (d){ UI.reverseArm = !UI.reverseArm; toast(UI.reverseArm ? 'Reverse: press a pad' : 'Reverse off'); } });
-  hs('Cartridge', FP.cart, (e, d) => { if (d){ UI.cartPads = !UI.cartPads; fpRender(); toast(UI.cartPads ? 'Pads: cartridge (' + (curCart() || {name:'none'}).name + ')' : 'Pads: internal'); } });
+  // Cartridge steps through the banks: 00 internal, 01.. the loaded cartridges (all loaded at once)
+  hs('Cartridge', FP.cart, (e, d) => { if (d) nextBank(1); });
   hs('Start/Stop', FP.start, (e, d) => d && startStop(), 'pad');
   hs('Tempo up', FP.tup, (e, d) => d && setTempo(PJ.tempo + 1, true));
   hs('Tempo down', FP.tdown, (e, d) => d && setTempo(PJ.tempo - 1, true));
-  PADX.forEach((x, k) => { const el = hs('Pad ' + (k + 1), [x, 262, 26, 26], (e, d) => { const i = (UI.cartPads ? 8 : 0) + k; if (d){ padHit(i); if (PJ.rec.autoRepeat) seq.held.add(i); } else seq.held.delete(i); }, 'pad'); el.dataset.pad = k; });
+  PADX.forEach((x, k) => { const el = hs('Pad ' + (k + 1), [x, 262, 26, 26], (e, d) => { const i = PJ.bank * 8 + k; if (d){ padHit(i); if (PJ.rec.autoRepeat) seq.held.add(i); } else seq.held.delete(i); }, 'pad'); el.dataset.pad = k; });
   KEYS.forEach(([k, x, y]) => hs('Key ' + k, [x, y, 17, 15], (e, d) => d && key(k)));
   for (const [k, [x, y]] of Object.entries(LEDS)) fp.append(h('i', {className:'led', id:'led-' + k, style:pct(x, y)}));
   ROWY.forEach((y, r) => fp.append(h('i', {className:'led', id:'row-' + r, style:pct(126, y)})));
@@ -472,8 +516,8 @@ function buildFP(){
   // big touch pads for phones
   const bp = $('#bigpads');
   for (let k = 0; k < 8; k++){ const bt = h('button', {}, ''); bt.dataset.big = k;
-    bt.addEventListener('pointerdown', e => { e.preventDefault(); ensureAudio(); const i = (UI.cartPads ? 8 : 0) + k; padHit(i); if (PJ.rec.autoRepeat) seq.held.add(i); bt.classList.add('hit'); });
-    const up = () => { seq.held.delete((UI.cartPads ? 8 : 0) + k); bt.classList.remove('hit'); }; bt.addEventListener('pointerup', up); bt.addEventListener('pointerleave', up);
+    bt.addEventListener('pointerdown', e => { e.preventDefault(); ensureAudio(); const i = PJ.bank * 8 + k; padHit(i); if (PJ.rec.autoRepeat) seq.held.add(i); bt.classList.add('hit'); });
+    const up = () => { seq.held.delete(PJ.bank * 8 + k); bt.classList.remove('hit'); }; bt.addEventListener('pointerup', up); bt.addEventListener('pointerleave', up);
     bp.append(bt); }
 }
 function knobDraw(){ $('#knobI').style.transform = `rotate(${180 + (-135 + PJ.engine.master * 270)}deg)`; }
@@ -526,12 +570,12 @@ function setValue(v){
     else if (r === 6) put({k:'vol', v:clamp(v, 0, 7)}); else if (r === 7) UI.songStep = clamp(v - 1, 0, s.steps.length);
     else if (r === 9) s.tempo = clamp(v, 40, 240); else if (r === 10) s.human = clamp(v, 0, 99);
   } else {
-    const k = PJ.kit[UI.inst];
+    const k = kitOf(UI.inst);
     if (r === 0) k.tn = clamp(v, 0, 31); else if (r === 1) k.vol = clamp(v, 0, 7); else if (r === 2) k.pan = clamp(v, 0, 2);
     else if (r === 3) PJ.rec.autoRepeat = !!v; else if (r === 5) PJ.foot = clamp(v, 0, 5);
     else if (r === 7){ if (CLK_IN.includes(v)) PJ.midi.clockIn = v; } else if (r === 8){ if (CLK_OUT.includes(v)) PJ.midi.clockOut = v; }
     else if (r === 9) PJ.midi.ch = clamp(v, 1, 16); else if (r === 10) PJ.midi.mode = clamp(v, 1, 3);
-    else if (r === 12 && ROM.carts[v]){ PJ.cartId = ROM.carts[v].id; assignSounds(); toast('Cartridge: ' + ROM.carts[v].name); }
+    else if (r === 12 && v < NB()){ PJ.bank = v; if (v > 0) PJ.cartBank = v; toast('Bank ' + v + ': ' + bankName(v)); }
     if (r <= 2) playNow(UI.inst);
   }
   save(); pushParams(); renderPanel();
@@ -552,8 +596,8 @@ function nudge(d){
   } else {
     if (r === 7){ PJ.midi.clockIn = CLK_IN[(CLK_IN.indexOf(PJ.midi.clockIn) + d + 4) % 4]; }
     else if (r === 8){ const k = CLK_OUT.indexOf(PJ.midi.clockOut); PJ.midi.clockOut = CLK_OUT[clamp(k + d, 0, CLK_OUT.length - 1)]; }
-    else if (r === 12){ if (ROM.carts.length){ const k = (Math.max(0, ROM.carts.indexOf(curCart())) + d + ROM.carts.length) % ROM.carts.length; PJ.cartId = ROM.carts[k].id; assignSounds(); toast('Cartridge: ' + ROM.carts[k].name); } }
-    else { const v = PJ.kit[UI.inst], cur = [v.tn, v.vol, v.pan][r]; if (r <= 2){ setValue(cur + d); return; } const rv = rowValue(); if (typeof rv === 'number') setValue(rv + d); return; }
+    else if (r === 12) nextBank(d);
+    else { const v = kitOf(UI.inst), cur = [v.tn, v.vol, v.pan][r]; if (r <= 2){ setValue(cur + d); return; } const rv = rowValue(); if (typeof rv === 'number') setValue(rv + d); return; }
   }
   save(); renderPanel();
 }
@@ -584,19 +628,24 @@ function copyAppendPattern(a, b){
 }
 function resizePattern(p, meas, sig){ p.meas = meas; p.sig = sig; const L = patLen(p); p.ev = p.ev.filter(e => e.t < L); }
 function reframe(p, d){ const L = patLen(p); p.ev.forEach(e => e.t = ((e.t + d) % L + L) % L); p.ev.sort((a, b) => a.t - b.t); }
+function nextBank(d){
+  PJ.bank = (PJ.bank + d + NB()) % NB(); if (PJ.bank > 0) PJ.cartBank = PJ.bank; save();
+  UI.dispOverride = String(PJ.bank).padStart(2, '0'); clearTimeout(nextBank.t); nextBank.t = setTimeout(() => { UI.dispOverride = null; fpRender(); }, 1200);
+  toast('Bank ' + String(PJ.bank).padStart(2, '0') + ': ' + bankName(PJ.bank)); fpRender(); renderIfTab('kit');
+}
 let padFlash = new Array(8).fill(0);
-function flashPad(i){ const k = i & 7; if (!!(i & 8) !== UI.cartPads) return; const el = document.querySelector(`#fp [data-pad="${k}"]`); if (!el) return; el.classList.add('hit'); clearTimeout(padFlash[k]); padFlash[k] = setTimeout(() => el.classList.remove('hit'), 90); }
+function flashPad(i){ const k = i & 7; if ((i >> 3) !== PJ.bank) return; const el = document.querySelector(`#fp [data-pad="${k}"]`); if (!el) return; el.classList.add('hit'); clearTimeout(padFlash[k]); padFlash[k] = setTimeout(() => el.classList.remove('hit'), 90); }
 function fpRender(){
   const L = (id, on) => { const e = document.getElementById(id); if (e) e.classList.toggle('on', !!on); };
   L('led-pattern', UI.mode === 'pattern'); L('led-song', UI.mode === 'song'); L('led-control', UI.mode === 'control');
-  L('led-cart', UI.cartPads); L('led-rec', seq.rec || (seq.playing && Math.floor((seq.tick || 0) / PPQ) % 2 === 0)); L('led-exec', EXEC[UI.mode].includes(UI.row));
+  L('led-cart', PJ.bank > 0); L('led-rec', seq.rec || (seq.playing && Math.floor((seq.tick || 0) / PPQ) % 2 === 0)); L('led-exec', EXEC[UI.mode].includes(UI.row));
   for (let r = 0; r < 13; r++) L('row-' + r, r === UI.row);
   const t = dispText(); const chars = []; for (const c of t){ if (c === '.' && chars.length) chars[chars.length - 1].dp = true; else chars.push({c, dp:false}); }
   while (chars.length < 2) chars.unshift({c:' ', dp:false});
   $('#disp').innerHTML = chars.slice(-2).map(x => segSvg(x.c, x.dp)).join('');
-  const inst = SNDNAME[UI.inst] || INST_NAMES[UI.inst] || ('Sound ' + (UI.inst + 1));
-  document.querySelectorAll('#bigpads button').forEach((b, k) => { const i = (UI.cartPads ? 8 : 0) + k; b.textContent = SNDNAME[i] || INST_NAMES[i] || (UI.cartPads && k === 7 ? 'Trigger Out' : '—'); });
-  $('#fpinfo').innerHTML = `<span><b>${UI.mode.toUpperCase()}</b> · ${ROWS[UI.mode][UI.row]}</span><span>Pattern <b>${PJ.pat}</b></span><span>Song <b>${PJ.song}</b></span><span>Instrument <b>${inst}</b></span><span>Pads <b>${UI.cartPads ? 'Cartridge' : 'Internal'}</b></span>` + (UI.reverseArm ? '<span><b>REVERSE armed</b></span>' : '');
+  const inst = slotLabel(UI.inst);
+  document.querySelectorAll('#bigpads button').forEach((b, k) => { const i = PJ.bank * 8 + k; b.textContent = SNDNAME[i] || (PJ.bank > 0 ? 'Trigger Out' : INST_NAMES[i]); });
+  $('#fpinfo').innerHTML = `<span><b>${UI.mode.toUpperCase()}</b> · ${ROWS[UI.mode][UI.row]}</span><span>Pattern <b>${PJ.pat}</b></span><span>Song <b>${PJ.song}</b></span><span>Instrument <b>${inst}</b></span><span>Bank <b>${String(PJ.bank).padStart(2, '0')} ${bankName(PJ.bank)}</b> of ${NB()}</span>` + (UI.reverseArm ? '<span><b>REVERSE armed</b></span>' : '');
   $('#bPlay').classList.toggle('on', seq.playing); $('#bPlay').textContent = seq.playing ? '■ Stop' : '▶ Play'; $('#bRec').classList.toggle('on', seq.rec);
 }
 function status(){ $('#stat').textContent = (ctx ? (ctx.sampleRate / 1000).toFixed(1) + ' kHz' : 'audio off') + ' · ' + (midi ? 'MIDI ' + midi.inputs.size + '/' + midi.outputs.size : 'MIDI off') + (PJ.midi.clockIn ? ' · ext clock' : ''); }
@@ -606,7 +655,7 @@ setInterval(() => { if (seq.playing){ fpRender(); if (UI.tab === 'pattern') draw
 document.addEventListener('keydown', e => {
   if (e.target.matches('input,select,textarea') || e.repeat && !/Arrow/.test(e.key)) return;
   const pads = 'asdfghjk'.indexOf(e.key.toLowerCase());
-  if (pads >= 0){ ensureAudio(); padHit((UI.cartPads ? 8 : 0) + pads); return; }
+  if (pads >= 0){ ensureAudio(); padHit(PJ.bank * 8 + pads); return; }
   if (e.key === ' '){ e.preventDefault(); ensureAudio(); startStop(); }
   else if (/^[0-9]$/.test(e.key)) key(e.key);
   else if (e.key === 'ArrowLeft') key('<'); else if (e.key === 'ArrowRight') key('>');
@@ -625,7 +674,7 @@ function download(name, data, type){
 function exportable(){ const o = JSON.parse(JSON.stringify(PJ)); for (const p of o.patterns) if (p) p.ev.forEach(e => delete e._skip); return o; }
 function saveProjectFile(){ download('tom-project.json', JSON.stringify(exportable()), 'application/json'); toast('Project saved'); }
 function loadDump(obj){
-  if (obj.patterns && obj.songs){ const f = freshProject(); PJ = Object.assign(f, obj); for (const k of ['rec', 'fx', 'engine', 'midi']) PJ[k] = Object.assign({}, f[k], obj[k]); save(); pushParams(); assignSounds(); render(); toast('Data loaded'); }
+  if (obj.patterns && obj.songs){ const f = freshProject(); PJ = Object.assign(f, obj); for (const k of ['rec', 'fx', 'engine', 'midi']) PJ[k] = Object.assign({}, f[k], obj[k]); if (!PJ.banks) PJ.banks = []; if (!PJ.v) PJ.v = 1; if (ROM.carts.length){ migrate(); syncBanks(); } save(); pushParams(); assignSounds(); render(); toast('Data loaded'); }
 }
 function sendDump(){
   const syx = SMF.sysexPack({...exportable(), midi:undefined});
@@ -653,8 +702,8 @@ function timeline(scope, loops){
 }
 function exportMidi(scope, loops, ppq, format, perInst){
   const tl = timeline(scope, loops), k = ppq / PPQ, tracks = [];
-  const mk = (name, filter) => ({name, ch:9, notes:tl.hits.filter(filter).map(x => ({t:Math.round(x.tick * k), d:Math.max(1, Math.round(ppq / 8)), n:TOMP.OUT_NOTE[x.i], v:Math.min(127, (x.l + 1) * 16 - 1)}))});
-  if (perInst && format === 1){ for (let i = 0; i < 16; i++){ const tr = mk(SNDNAME[i] || INST_NAMES[i] || 'Sound ' + (i + 1), x => x.i === i); if (tr.notes.length) tracks.push(tr); } }
+  const mk = (name, filter) => ({name, ch:9, notes:tl.hits.filter(filter).map(x => ({t:Math.round(x.tick * k), d:Math.max(1, Math.round(ppq / 8)), n:outNote(x.i), v:Math.min(127, (x.l + 1) * 16 - 1)}))});
+  if (perInst && format === 1){ for (const i of [...new Set(tl.hits.map(x => x.i))].sort((a, b) => a - b)){ const tr = mk('B' + String(i >> 3).padStart(2, '0') + ' ' + slotLabel(i), x => x.i === i); tr.ch = PJ.midi.bankCh ? (i >> 3) & 15 : 9; tracks.push(tr); } }
   else tracks.push(mk('TOM drums', () => true));
   const bytes = SMF.write({ppq, format, title:'TOM ' + (scope === 'song' ? 'song ' + PJ.song : 'pattern ' + PJ.pat), tempos:tl.tempos.map(x => ({t:Math.round(x.tick * k), bpm:x.bpm})), sigs:tl.sigs.map(x => ({t:Math.round(x.tick * k), n:x.n, d:x.d})), tracks});
   download(`tom-${scope}-${scope === 'song' ? PJ.song : PJ.pat}-${ppq}ppq.mid`, bytes, 'audio/midi'); toast('MIDI file saved (' + ppq + ' PPQ, format ' + format + ')');
@@ -662,9 +711,15 @@ function exportMidi(scope, loops, ppq, format, perInst){
 function importMidi(buf, opts){
   const m = SMF.read(buf), k = PPQ / m.ppq, notes = [];
   for (const tr of m.tracks) for (const n of tr.notes){
-    let i = TOMP.NOTE_MAP[n.n];
-    if (i == null && opts.chromatic){ i = n.n % 8; }
-    if (i == null) continue;
+    // tracks exported per sound are named 'Bnn ...': that keeps the bank, beyond the 16 MIDI channels
+    const tb = /^B(\d\d) /.exec(tr.name || ''), forced = tb ? +tb[1] : null;
+    let v = TOMP.NOTE_MAP[n.n];
+    if (v == null && opts.chromatic){ v = n.n % 8; }
+    if (v == null) continue;
+    // banks on channels: channel n + 1 is bank n; otherwise cart voices go to the bank on the pads
+    const byBank = forced != null || PJ.midi.bankCh, b = forced != null ? forced : PJ.midi.bankCh ? n.ch : v < 8 ? 0 : PJ.cartBank;
+    if (b >= NB()) continue;
+    const i = byBank ? b * 8 + (v & 7) : v < 8 ? v : b * 8 + (v - 8);
     let l = (n.v >> 4) & 7; if (l < 7) l++;
     notes.push({t:n.t * k, i, l});
   }
@@ -715,7 +770,7 @@ function wav(buf, bits){
 }
 function cartWav(si){
   // export one ROM sound as a WAV at its native clock (decoded through the AM6070 law)
-  const b = SND[si]; if (!b) return; const rate = Math.round(PJ.engine.clock * Math.pow(2, (PJ.kit[si].tn - 16) / 16));
+  const b = SND[si]; if (!b) return; const rate = Math.round(PJ.engine.clock * Math.pow(2, (kitOf(si).tn - 16) / 16));
   const fake = {numberOfChannels:1, length:b.length, sampleRate:rate, getChannelData:() => Float32Array.from(b, x => TOMROM.LAW[x])};
   download((SNDNAME[si] || 'sound').replace(/\W+/g, '_') + '.wav', wav(fake, 16), 'audio/wav');
 }
@@ -746,7 +801,7 @@ function panelPattern(P){
     h('label', {}, 'Grid', sel([[8, '1/8'], [12, '1/8T'], [16, '1/16'], [24, '1/16T'], [32, '1/32'], [48, '1/32T'], [96, '1/96']], UI.res, v => { UI.res = +v; renderPanel(); })),
     h('label', {}, 'Level', sel([7, 6, 5, 4, 3, 2, 1, 0], UI.lvl, v => UI.lvl = +v))));
   P.append(h('div', {className:'row'},
-    chk('Metronome', PJ.rec.metro, v => { PJ.rec.metro = v; save(); }), h('label', {}, 'Click', sel([...Array(16).keys()].filter(i => SND[i]).map(i => [i, SNDNAME[i]]), PJ.rec.clickInst, v => { PJ.rec.clickInst = +v; save(); })), chk('Click on play', UI.metroAlways, v => UI.metroAlways = v),
+    chk('Metronome', PJ.rec.metro, v => { PJ.rec.metro = v; save(); }), h('label', {}, 'Click', sel([...SND.keys()].filter(i => SND[i]).map(i => [i, slotLabel(i)]), PJ.rec.clickInst, v => { PJ.rec.clickInst = +v; save(); })), chk('Click on play', UI.metroAlways, v => UI.metroAlways = v),
     chk('Quantize', PJ.rec.quant, v => { PJ.rec.quant = v; save(); }), chk('Stack', PJ.rec.stack, v => { PJ.rec.stack = v; save(); }), chk('Auto repeat', PJ.rec.autoRepeat, v => { PJ.rec.autoRepeat = v; save(); }),
     h('label', {}, 'Improv %', num(PJ.rec.improv, 0, 99, v => { PJ.rec.improv = v; save(); }))));
   P.append(h('div', {className:'row'},
@@ -757,9 +812,11 @@ function panelPattern(P){
   // grid
   const step = WHOLE / UI.res, cols = Math.round(L / step), beat = WHOLE / p.sig[1], ml = L / p.meas;
   const tbl = h('table'); gridCells = [];
-  const rows = []; for (let i = 0; i < 16; i++) if (i < 8 || SND[i] || p.ev.some(e => e.i === i)) rows.push(i);
+  // rows: the internal set, the bank on the pads, and every bank this pattern uses
+  const used = new Set(p.ev.map(e => e.i)), banks = new Set([0, PJ.bank, PJ.cartBank, ...[...used].map(i => i >> 3)].filter(b => b < NB()));
+  const rows = []; for (const b of [...banks].sort((x, y) => x - y)) for (let k = 0; k < 8; k++){ const i = b * 8 + k; if (b === 0 || SND[i] || used.has(i)) rows.push(i); }
   for (const i of rows){
-    const tr = h('tr'); tr.append(h('th', {className:UI.inst === i ? 'sel' : '', on:{click:() => { UI.inst = i; playNow(i); renderPanel(); fpRender(); }}}, SNDNAME[i] || INST_NAMES[i] || 'Cart ' + (i - 7)));
+    const tr = h('tr'); tr.append(h('th', {className:UI.inst === i ? 'sel' : '', on:{click:() => { UI.inst = i; playNow(i); renderPanel(); fpRender(); }}}, (i >= 8 ? String(i >> 3).padStart(2, '0') + ' ' : '') + slotLabel(i)));
     for (let c = 0; c < cols; c++){
       const t0 = c * step, t1 = t0 + step, ev = p.ev.filter(e => e.i === i && e.t >= t0 && e.t < t1);
       const td = h('td', {className:(t0 % beat === 0 ? 'beat ' : '') + (t0 % ml === 0 && c ? 'bar ' : '') + (ev.length ? 'n' : '')});
@@ -805,24 +862,26 @@ function panelSong(P){
   const tl = timeline('song', 1); P.append(h('p', {className:'muted'}, `${s.steps.length} steps · plays ${tl.len / PPQ} beats, ${tl.secs.toFixed(1)} s`));
 }
 function soundSelect(i){
-  const s = h('select', {on:{change:e => { PJ.kit[i].src = e.target.value; assignSounds(); save(); renderPanel(); fpRender(); ensureAudio().then(() => playNow(i)); }}});
-  const def = i < 8 ? 'Internal ' + (i + 1) : 'Cartridge ' + ((i & 7) + 1);
-  s.append(h('option', {value:'', selected:!PJ.kit[i].src}, 'Default (' + def + ')'));
+  const s = h('select', {on:{change:e => { kitOf(i).src = e.target.value; assignSounds(); save(); renderPanel(); fpRender(); ensureAudio().then(() => playNow(i)); }}});
+  const def = i < 8 ? 'Internal ' + (i + 1) : 'bank ' + (i >> 3) + ' pad ' + ((i & 7) + 1);
+  s.append(h('option', {value:'', selected:!kitOf(i).src}, 'Default (' + def + ')'));
   for (const c of ROM.carts){ const g = h('optgroup', {label:c.name});
-    c.sounds.forEach((sn, k) => g.append(h('option', {value:c.id + '/' + k, selected:PJ.kit[i].src === c.id + '/' + k}, sn.name + ' · ' + sn.bytes.length + ' B'))); s.append(g); }
+    c.sounds.forEach((sn, k) => g.append(h('option', {value:c.id + '/' + k, selected:kitOf(i).src === c.id + '/' + k}, sn.name + ' · ' + sn.bytes.length + ' B'))); s.append(g); }
   return s;
 }
 function panelKit(P){
+  const kb = UI.kitBank != null && UI.kitBank < NB() ? UI.kitBank : PJ.bank;
   P.append(h('div', {className:'row'},
-    h('label', {}, 'Kit preset', sel(Object.keys(TOMP.KITS), PJ.kitName, v => { PJ.kitName = v; const src = PJ.kit.map(k => k.src); PJ.kit = TOMP.kit(v); PJ.kit.forEach((k, i) => { if (src[i]) k.src = src[i]; }); pushParams(); renderPanel(); })),
-    h('label', {}, 'Cartridge', ROM.carts.length ? sel(ROM.carts.map((c, i) => [c.id, String(i).padStart(2, '0') + ' ' + c.name + ' (' + c.sounds.length + ')']), (curCart() || {}).id, v => { PJ.cartId = v; assignSounds(); save(); renderPanel(); fpRender(); }) : h('span', {}, 'no ROMs loaded'))));
+    h('label', {}, 'Kit preset', sel(Object.keys(TOMP.KITS), PJ.kitName, v => { PJ.kitName = v; const src = PJ.kit.map(k => k && k.src); PJ.kit = []; src.forEach((x, i) => { if (x) kitOf(i).src = x; }); assignSounds(); pushParams(); renderPanel(); })),
+    h('label', {}, 'Bank', sel([...Array(NB()).keys()].map(b => [b, String(b).padStart(2, '0') + ' ' + bankName(b) + (b === PJ.bank ? '  (on the pads)' : '')]), kb, v => { UI.kitBank = +v; renderPanel(); })),
+    kb !== PJ.bank ? btn('Put this bank on the pads', () => { PJ.bank = kb; if (kb > 0) PJ.cartBank = kb; save(); fpRender(); renderPanel(); }) : null));
   const t = h('table', {className:'kit'});
   t.append(h('tr', {}, ...['Pad', 'Sound', 'Tune (0-31)', 'Vol', 'Pan', 'Rev', 'REV7', 'TC', ''].map(x => h('th', {}, x))));
-  for (let i = 0; i < 16; i++){
-    const k = PJ.kit[i], rate = Math.round(PJ.engine.clock * Math.pow(2, (k.tn - 16) / 16));
+  for (let k8 = 0; k8 < 8; k8++){
+    const i = kb * 8 + k8, k = kitOf(i), rate = Math.round(PJ.engine.clock * Math.pow(2, (k.tn - 16) / 16));
     const rl = h('span', {className:'muted'}, ' ' + (rate / 1000).toFixed(1) + 'k');
     t.append(h('tr', {},
-      h('td', {}, h('b', {}, (i < 8 ? '' : 'C') + ((i & 7) + 1)), h('div', {className:'muted'}, i < 8 ? INST_NAMES[i] : 'cart pad')),
+      h('td', {}, h('b', {}, String(kb).padStart(2, '0') + '·' + (k8 + 1)), h('div', {className:'muted'}, kb === 0 ? INST_NAMES[k8] : 'cart pad')),
       h('td', {}, soundSelect(i), h('div', {className:'muted'}, SND[i] ? SND[i].length + ' bytes' : 'empty')),
       h('td', {}, h('input', {type:'range', min:0, max:31, value:k.tn, on:{input:e => { k.tn = +e.target.value; rl.textContent = ' ' + (PJ.engine.clock * Math.pow(2, (k.tn - 16) / 16) / 1000).toFixed(1) + 'k'; save(); }, change:() => playNow(i)}}), rl),
       h('td', {}, sel([0, 1, 2, 3, 4, 5, 6, 7], k.vol, v => { k.vol = +v; save(); playNow(i); })),
@@ -833,8 +892,8 @@ function panelKit(P){
       h('td', {}, btn('▶', () => { ensureAudio(); playNow(i); }), btn('WAV', () => cartWav(i)))));
   }
   P.append(t);
-  P.append(h('div', {className:'row'}, btn('Import sounds or carts…', () => { ensureAudio(); $('#fRom').click(); }), btn('Pads 1-8 → cart image', () => exportCart([0, 1, 2, 3, 4, 5, 6, 7], 'tom-kit-internal')), btn('Cart pads → cart image', () => exportCart([8, 9, 10, 11, 12, 13, 14, 15], 'tom-kit-cart'))));
-  P.append(h('p', {className:'muted'}, 'Every pad plays a ROM sound: pick any sound from any loaded cartridge. Pads 1-8 default to the internal set, the cart pads (Cartridge button) to the selected cartridge. Tune sets the voice clock (the rate the ROM plays at), 32 steps, 16 = as sampled. Open and closed hat choke each other.'));
+  P.append(h('div', {className:'row'}, btn('Import sounds or carts…', () => { ensureAudio(); $('#fRom').click(); }), btn('This bank → cart image', () => exportCart([0, 1, 2, 3, 4, 5, 6, 7].map(k => kb * 8 + k), 'tom-bank-' + kb))));
+  P.append(h('p', {className:'muted'}, `All ${NB()} banks are loaded at once: bank 00 is the internal set, banks 01-${String(NB() - 1).padStart(2, '0')} are the cartridges, so patterns can use sounds from every cart. The Cartridge button (or Control → Options, MIDI CC0) changes the bank on the pads. Any pad can also take any sound from any cart. Tune sets the voice clock (the rate the ROM plays at), 32 steps, 16 = as sampled. Open and closed hat choke each other.`));
 }
 function panelFx(P){
   const fx = PJ.fx, r = fx.rev, t = fx.tc, E = PJ.engine;
@@ -896,12 +955,13 @@ function panelMidi(P){
     h('label', {}, 'Mode', sel([[1, '1 Omni'], [2, '2 Channel'], [3, '3 Off']], M.mode, v => { M.mode = +v; save(); })),
     h('label', {}, 'Clock in', sel([[0, 'Internal'], [24, 'MIDI 24 PPQ'], [48, '48 PPQ'], [96, '96 PPQ']], M.clockIn, v => { M.clockIn = +v; save(); status(); })),
     h('label', {}, 'Clock out', sel(CLK_OUT.map(v => [v, v === 0 ? 'Off' : v === 24 ? 'MIDI clock 24 PPQ' : v + ' PPQ pulses']), M.clockOut, v => { M.clockOut = +v; save(); })),
-    chk('Notes out', M.notesOut, v => { M.notesOut = v; save(); }), chk('Thru', M.thru, v => { M.thru = v; save(); })));
+    chk('Notes out', M.notesOut, v => { M.notesOut = v; save(); }), chk('Banks on channels (ch n + 1 = bank n)', M.bankCh, v => { M.bankCh = v; save(); }), chk('Thru', M.thru, v => { M.thru = v; save(); })));
   P.append(h('div', {className:'row'}, btn('Send data dump (SysEx)', sendDump), btn('Load dump / project…', () => $('#fProj').click()),
     h('label', {}, 'Footswitch (CC64)', sel([[0, 'Start/Stop'], [1, 'Pattern +'], [2, 'Cartridge'], [3, 'Song +'], [4, 'Tempo +'], [5, 'Tempo −']], PJ.foot, v => { PJ.foot = +v; save(); }))));
   P.append(h('h3', {}, 'Note map (from the firmware table at 0x343F)'));
   const t = h('table', {className:'kit'}); t.append(h('tr', {}, h('th', {}, 'Note'), h('th', {}, 'Voice')));
-  for (const [n, i] of Object.entries(TOMP.NOTE_MAP)) t.append(h('tr', {}, h('td', {}, n), h('td', {}, (SNDNAME[i] || INST_NAMES[i] || 'Cart ' + (i - 7)))));
+  for (const [n, v] of Object.entries(TOMP.NOTE_MAP)) t.append(h('tr', {}, h('td', {}, n), h('td', {}, v < 8 ? slotLabel(v) : 'Pad ' + (v - 7) + ' of the cartridge bank (bank ' + PJ.cartBank + ': ' + bankName(PJ.cartBank) + ')')));
+  t.append(h('tr', {}, h('td', {}, 'CC0 / CC32'), h('td', {}, 'Bank select (0 = internal, 1.. cartridges)')));
   t.append(h('tr', {}, h('td', {}, '61'), h('td', {}, 'Reverse the current instrument')));
   t.append(h('tr', {}, h('td', {}, '62 / 63 / 64'), h('td', {}, 'Pan the current instrument L / C / R')));
   t.append(h('tr', {}, h('td', {}, '65 – 96'), h('td', {}, 'Current instrument at tunings 0 – 31')));
@@ -917,14 +977,14 @@ function panelMidi(P){
 function panelFiles(P){
   P.append(h('h3', {}, 'Cartridges and sounds'));
   P.append(h('div', {className:'row'}, btn('Import carts / chips / sounds…', () => { ensureAudio(); $('#fRom').click(); }),
-    ROM.carts.length ? btn('Forget all', async () => { if (!confirm('Remove every cartridge and sound from this browser?')) return; await TOMROM.clear(); FILES = {}; await rebuild(false); }) : null));
+    ROM.carts.length ? btn('Forget all', async () => { if (!confirm('Remove every cartridge and sound from this browser?')) return; await TOMROM.clear(); FILES = {}; PJ.banks = []; await rebuild(false); }) : null));
   P.append(h('p', {className:'muted'}, 'Accepted: the TOM v1.6 zip, TOM16.bin, 64 KB cart dumps (CS6 + CS3), single 32 KB chip dumps (name them …cs6 / …cs3 to pair them), banks of several 64 KB carts, Intel HEX, headerless raw sound dumps, and sampled audio (WAV, AIFF, MP3, FLAC, OGG…). Audio is resampled to the voice clock and encoded with the AM6070 law into a real cart image, so it plays exactly like a ROM sound. Drag files anywhere onto the page too.'));
   if (ROM.carts.length){
     const t = h('table', {className:'kit'}); t.append(h('tr', {}, ...['#', 'Cartridge', 'Sounds', ''].map(x => h('th', {}, x))));
-    ROM.carts.forEach((c, i) => t.append(h('tr', {}, h('td', {}, String(i).padStart(2, '0')),
+    ROM.carts.forEach((c, i) => t.append(h('tr', {}, h('td', {}, bankOf(c.id) >= 0 ? 'bank ' + String(bankOf(c.id)).padStart(2, '0') : '—'),
       h('td', {}, h('b', {}, c.name), h('div', {className:'muted'}, c.user ? 'user cart (converted audio)' : c.raw ? 'raw sound dumps' : c.file)),
       h('td', {className:'muted'}, c.sounds.map(sn => sn.name + ' ' + sn.bytes.length).join(' · ')),
-      h('td', {}, btn('Use', () => { PJ.cartId = c.id; UI.cartPads = true; assignSounds(); save(); render(); toast('Cart pads: ' + c.name); }),
+      h('td', {}, btn('Pads', () => { const b = bankOf(c.id); if (b >= 0){ PJ.bank = b; if (b > 0) PJ.cartBank = b; save(); render(); toast('Bank ' + b + ' on the pads: ' + c.name); } }),
         btn('.bin', () => { try { download(c.name.replace(/\W+/g, '_') + '.bin', TOMROM.makeCart(c.sounds.map(x => x.bytes)), 'application/octet-stream'); } catch(e){ toast(e.message); } }),
         c.user ? btn('Rename', async () => { const n = prompt('Cart name', c.name); if (n){ const m = meta(), k = c.id; m[k] = m[k] || {user:true, sounds:c.sounds.map(x => x.name)}; m[k].name = n; setMeta(m); await rebuild(true); } }) : null,
         btn('✕', async () => { if (confirm('Remove ' + c.name + '?')) await removeCart(c); })))));

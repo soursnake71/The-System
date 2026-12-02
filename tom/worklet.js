@@ -214,8 +214,8 @@ class TomProcessor extends AudioWorkletProcessor {
       const al = Math.abs(ol), ar = Math.abs(or); if (al > this.peak[0]) this.peak[0] = al; if (ar > this.peak[1]) this.peak[1] = ar;
     }
     this.meter += N;
-    if (this.meter > this.sr / 25){ this.meter = 0; let mask = 0; for (const v of this.voices) if (!v.fade) mask |= 1 << v.i;
-      this.port.postMessage({type:'meter', l:this.peak[0], r:this.peak[1], mask, f:currentFrame}); this.peak[0] = this.peak[1] = 0; }
+    if (this.meter > this.sr / 25){ this.meter = 0; const act = []; for (const v of this.voices) if (!v.fade) act.push(v.i);
+      this.port.postMessage({type:'meter', l:this.peak[0], r:this.peak[1], act, f:currentFrame}); this.peak[0] = this.peak[1] = 0; }
     return true;
   }
 }
