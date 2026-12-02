@@ -14,7 +14,7 @@ for (const [k, v] of Object.entries(P.TC2290)) o += `  {${q(k)}, {${n(v.timeL)},
 o += '};\nstruct PadPreset { int tn, vol, pan; bool rev; double rs, ts; };\nstruct KitPreset { const char* name; PadPreset pads[16]; };\nstatic const KitPreset KIT_PRESETS[] = {\n';
 for (const k of Object.keys(P.KITS)) o += `  {${q(k)}, {${P.kit(k).map(p => `{${p.tn}, ${p.vol}, ${p.pan}, ${p.rev}, ${n(p.rs)}, ${n(p.ts)}}`).join(', ')}}},\n`;
 o += '};\n';
-const demo = JSON.stringify({patterns:P.demoPatterns(), songs:P.demoSongs()});
+const demo = JSON.stringify({tpq:24, patterns:P.demoPatterns(), songs:P.demoSongs()});
 o += `// the app's demo patterns and songs (same JSON shape as a saved project)\nstatic const char* DEMO_PROJECT = R"TOMJSON(${demo})TOMJSON";\n`;
 o += `static const int NOTE_MAP[128] = {${Array.from({length:128}, (_, i) => P.NOTE_MAP[i] ?? -1).join(',')}};\n`;
 o += `static const int OUT_NOTE[16] = {${P.OUT_NOTE.join(',')}};\n`;

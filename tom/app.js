@@ -1,4 +1,4 @@
-/* TOM 420: faceplate, sequencer (96 PPQ inside, TOM's 24 PPQ grid), song mode, MIDI, file I/O. */
+/* TOM 420: faceplate, sequencer (24 PPQ, as the TOM's firmware runs), song mode, MIDI, file I/O. */
 (() => {
 'use strict';
 const $ = s => document.querySelector(s), h = (tag, attrs = {}, ...kids) => { const e = document.createElement(tag);
@@ -6,7 +6,8 @@ const $ = s => document.querySelector(s), h = (tag, attrs = {}, ...kids) => { co
   for (const c of kids.flat()) if (c != null) e.append(c.nodeType ? c : String(c)); return e; };
 const toast = (m, ms = 1800) => { const t = $('#toast'); t.textContent = m; t.classList.add('show'); clearTimeout(toast.t); toast.t = setTimeout(() => t.classList.remove('show'), ms); };
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
-const PPQ = 96, WHOLE = PPQ * 4;
+// the TOM's sequencer clock: 24 ticks a quarter note, so its finest step (Error Correct 96) is one tick
+const PPQ = 24, WHOLE = PPQ * 4;
 const INST_NAMES = ['Bass', 'Snare', 'Tom 1', 'Tom 2', 'Open Hat', 'Closed Hat', 'Crash', 'Claps'];
 
 /* ---------------- Android app: native MIDI shaped like Web MIDI (TomActivity) ---------------- */
@@ -40,9 +41,9 @@ if (window.AndroidMidi && AndroidMidi.available()){
 /* ---------------- project state ---------------- */
 function freshProject(){
   // v2: instruments are bank * 8 + pad; bank 0 is the internal set, banks 1.. are the cartridges listed in PJ.banks
-  return {v:2, tempo:120, pat:0, song:0, banks:[], bank:0, cartBank:1, kitName:'Factory', kit:TOMP.kit('Factory'),
+  return {v:2, tpq:24, tempo:120, pat:0, song:0, banks:[], bank:0, cartBank:1, kitName:'Factory', kit:TOMP.kit('Factory'),
     patterns:TOMP.demoPatterns(), songs:TOMP.demoSongs(),
-    rec:{ec:5, metro:true, improv:0, stack:false, autoRepeat:false, quant:true, clickInst:5, ppq:24},
+    rec:{ec:5, metro:true, improv:0, stack:false, autoRepeat:false, quant:true, clickInst:5},
     mix:{mute:{}, solo:{}},
     fx:{revName:'1 Rev1 Hall', rev:{...TOMP.REV7['1 Rev1 Hall']}, tcName:'Dynamic 1/8 dot', tc:{...TOMP.TC2290['Dynamic 1/8 dot']}, revOn:true, tcOn:true},
     engine:{clock:25000, outFc:11500, circuit:true, drive:1.4, choke:true, master:0.8, revSend:1, tcSend:1},
@@ -52,6 +53,9 @@ function freshProject(){
 let PJ;
 try { PJ = JSON.parse(localStorage.getItem('tom-project') || 'null'); } catch(e){ PJ = null; }
 if (!PJ || (PJ.v !== 1 && PJ.v !== 2)) PJ = freshProject();
+// projects saved before the sequencer ran at 24 PPQ kept 96 ticks a quarter: scale them down
+function to24(pj){ if (pj.tpq === 24) return; for (const p of pj.patterns || []) if (p) { for (const e of p.ev) e.t = Math.round(e.t / 4); } pj.tpq = 24; }
+to24(PJ);
 { const f = freshProject(); for (const k of Object.keys(f)) if (PJ[k] == null) PJ[k] = f[k]; for (const k of ['rec', 'fx', 'engine', 'midi']) PJ[k] = Object.assign({}, f[k], PJ[k]); PJ.fx.rev = Object.assign({}, f.fx.rev, PJ.fx.rev); PJ.fx.tc = Object.assign({}, f.fx.tc, PJ.fx.tc); }
 let saveT = 0; const save = () => { clearTimeout(saveT); saveT = setTimeout(() => { try { localStorage.setItem('tom-project', JSON.stringify(PJ)); } catch(e){} }, 400); };
 
@@ -199,7 +203,7 @@ function sendHits(list){ if (!node) return; list = list.filter(x => x.h.click ||
 function playNow(i, ov){ if (!ctx) return; const hp = hitParams(i, ov); sendHits([{t:ctx.currentTime + 0.003, h:hp}]); midiNote(i, hp.l, 0); flashPad(i); }
 
 /* ---------------- sequencer ---------------- */
-const ecTicks = () => WHOLE / TOMP.EC[PJ.rec.ec];             // Error Correct grid in 96-PPQ ticks (96th note = 4 ticks)
+const ecTicks = () => WHOLE / TOMP.EC[PJ.rec.ec];             // Error Correct in ticks: 48, 24, 16, 12, 8, 6, 4, 3, 2, 1 (the firmware's table)
 const patLen = p => p.meas * p.sig[0] * (WHOLE / p.sig[1]);
 const getPat = n => PJ.patterns[n] || (PJ.patterns[n] = {meas:1, sig:[4, 4], ev:[]});
 const seq = {playing:false, rec:false, mode:'pattern', tick:0, nextT:0, plan:[], planI:0, cur:null, vol:7, bpm:120, pass:0, timer:0, extPeriod:0.02, lastClk:0, held:new Set(), ticksLog:[]};
@@ -270,8 +274,8 @@ function processTick(t){
   const beat = WHOLE / c.p.sig[1];
   if (PJ.rec.metro && (seq.rec || UI.metroAlways) && seq.tick % beat === 0){ const ci = PJ.rec.clickInst, acc = seq.tick % (beat * c.p.sig[0]) === 0;
     if (SND[ci]) hits.push({t, h:{...hitParams(ci, {l:acc ? 7 : 3, tn:acc ? 20 : 16, p:1}), rs:0, ts:0, stack:true, click:true}}); }
-  // MIDI clock out (24 PPQ = every 4 ticks) and clock-out pulses
-  if (seq.tick % 4 === 0) midiClock(t);
+  // MIDI clock out: one clock (24 PPQ) every tick, and clock-out pulses
+  midiClock(t);
   sendHits(hits);
   seq.ticksLog.push({t, tick:seq.tick, n:c.n}); if (seq.ticksLog.length > 400) seq.ticksLog.splice(0, 200);
   seq.tick++;
@@ -309,8 +313,7 @@ function nowTick(){
 function addNote(i, tick, hp, exact){
   const c = seq.cur; if (!c) return;
   let t = tick;
-  const res = PPQ / (PJ.rec.ppq || 24);              // 24 PPQ (the TOM's own resolution) = steps of 4 ticks; 96 PPQ = every tick
-  if (!exact && PJ.rec.quant){ const g = ecTicks(); t = Math.round(t / g) * g; } else t = Math.round(t / res) * res;
+  if (!exact && PJ.rec.quant){ const g = ecTicks(); t = Math.round(t / g) * g; } else t = Math.round(t);   // unquantized: the nearest tick (24 PPQ)
   t = ((t % c.len) + c.len) % c.len;
   const p = c.p;
   if (!PJ.rec.stack) p.ev = p.ev.filter(e => !(e.t === t && e.i === i));
@@ -367,7 +370,7 @@ function onMidi(d){
   const st = d[0];
   if (st >= 0xF8){ realtime(st); return; }
   if (st === 0xF0){ const obj = SMF.sysexUnpack(d); if (obj) loadDump(obj); return; }
-  if (st === 0xF2){ const pos = d[1] | d[2] << 7; if (seq.cur){ seq.tick = Math.min(seq.cur.len - 1, (pos * 24) % seq.cur.len); } return; }
+  if (st === 0xF2){ const pos = d[1] | d[2] << 7; if (seq.cur){ seq.tick = Math.min(seq.cur.len - 1, (pos * PPQ / 4) % seq.cur.len); } return; }      // song position counts 16ths
   if (st === 0xF3){ PJ.song = clamp(d[1], 0, 99); fpRender(); return; }
   if (st >= 0xF0) return;
   const hi = st & 0xF0, ch = (st & 15) + 1;
@@ -409,9 +412,10 @@ function realtime(b){
   if (b === 0xFC){ if (ext) stop(); return; }
   if (b === 0xF8 && ext && seq.playing && ctx){
     const now = ctx.currentTime; if (extClk.last) extClk.period = extClk.period * 0.8 + Math.min(0.2, now - extClk.last) * 0.2; extClk.last = now;
-    const per = PPQ / ext, dt = extClk.period / per;
+    // 24 PPQ in: a tick per clock; 48 / 96 PPQ in: a tick every 2 / 4 clocks
     seq.bpm = 60 / (extClk.period * ext);
-    for (let k = 0; k < per && seq.cur; k++) processTick(now + 0.02 + k * dt);
+    extClk.acc = (extClk.acc || 0) + PPQ / ext;
+    while (extClk.acc >= 1 && seq.cur){ extClk.acc -= 1; processTick(now + 0.02); }
   }
 }
 async function extStart(reset){
@@ -682,7 +686,7 @@ function exportable(){ const o = JSON.parse(JSON.stringify(PJ)); for (const p of
   return o; }
 function saveProjectFile(){ download('tom-project.json', JSON.stringify(exportable()), 'application/json'); toast('Project saved'); }
 function loadDump(obj){
-  if (obj.patterns && obj.songs){ const f = freshProject(); PJ = Object.assign(f, obj); for (const k of ['rec', 'fx', 'engine', 'midi']) PJ[k] = Object.assign({}, f[k], obj[k]); if (!PJ.banks) PJ.banks = []; if (!PJ.v) PJ.v = 1; if (ROM.carts.length){ migrate(); syncBanks(); } save(); pushParams(); assignSounds(); render(); toast('Data loaded'); }
+  if (obj.patterns && obj.songs){ const f = freshProject(); PJ = Object.assign(f, obj); for (const k of ['rec', 'fx', 'engine', 'midi']) PJ[k] = Object.assign({}, f[k], obj[k]); if (!PJ.banks) PJ.banks = []; if (!PJ.v) PJ.v = 1; if (obj.tpq !== 24) PJ.tpq = 0; to24(PJ); if (ROM.carts.length){ migrate(); syncBanks(); } save(); pushParams(); assignSounds(); render(); toast('Data loaded'); }
 }
 function sendDump(){
   const syx = SMF.sysexPack({...exportable(), midi:undefined});
@@ -733,7 +737,7 @@ function importMidi(buf, opts){
   }
   if (!notes.length){ toast('No drum notes found (GM drum notes 35-60 map to the TOM voices)'); return; }
   const sig = m.sigs[0] ? [m.sigs[0].n, m.sigs[0].d] : [4, 4], ml = sig[0] * WHOLE / sig[1];
-  const g = opts.quant ? ecTicks() : PPQ / (PJ.rec.ppq || 24);
+  const g = opts.quant ? ecTicks() : 1;
   notes.forEach(n => n.t = Math.round(n.t / g) * g);
   const total = Math.max(1, Math.ceil((Math.max(...notes.map(n => n.t)) + 1) / ml));
   if (m.tempos[0]) setTempo(m.tempos[0].bpm);
@@ -810,7 +814,7 @@ function panelPattern(P){
     h('label', {}, 'Level', sel([7, 6, 5, 4, 3, 2, 1, 0], UI.lvl, v => UI.lvl = +v))));
   P.append(h('div', {className:'row'},
     chk('Metronome', PJ.rec.metro, v => { PJ.rec.metro = v; save(); }), h('label', {}, 'Click', sel([...SND.keys()].filter(i => SND[i]).map(i => [i, slotLabel(i)]), PJ.rec.clickInst, v => { PJ.rec.clickInst = +v; save(); })), chk('Click on play', UI.metroAlways, v => UI.metroAlways = v),
-    chk('Quantize', PJ.rec.quant, v => { PJ.rec.quant = v; save(); }), h('label', {}, 'Resolution', sel([[24, '24 PPQ (TOM)'], [96, '96 PPQ']], PJ.rec.ppq || 24, v => { PJ.rec.ppq = +v; save(); })), chk('Stack', PJ.rec.stack, v => { PJ.rec.stack = v; save(); }), chk('Auto repeat', PJ.rec.autoRepeat, v => { PJ.rec.autoRepeat = v; save(); }),
+    chk('Quantize', PJ.rec.quant, v => { PJ.rec.quant = v; save(); }), chk('Stack', PJ.rec.stack, v => { PJ.rec.stack = v; save(); }), chk('Auto repeat', PJ.rec.autoRepeat, v => { PJ.rec.autoRepeat = v; save(); }),
     h('label', {}, 'Improv %', num(PJ.rec.improv, 0, 99, v => { PJ.rec.improv = v; save(); }))));
   P.append(h('div', {className:'row'},
     btn('◀ Reframe', () => { reframe(p, -ecTicks()); save(); renderPanel(); }), btn('Reframe ▶', () => { reframe(p, ecTicks()); save(); renderPanel(); }),
@@ -837,7 +841,7 @@ function panelPattern(P){
     tbl.append(tr);
   }
   P.append(h('div', {className:'grid'}, tbl));
-  P.append(h('p', {className:'muted'}, `${p.ev.length} notes · ${p.meas} × ${p.sig.join('/')} · ${L} ticks at 96 PPQ (TOM grid 1/96 = 4 ticks). Click adds, click again removes, shift-click changes the level. Keys A S D F G H J K play the pads, space starts, R toggles record.`));
+  P.append(h('p', {className:'muted'}, `${p.ev.length} notes · ${p.meas} × ${p.sig.join('/')} · ${L} ticks at 24 PPQ (one tick = a 1/96 note, the TOM's finest step). Click adds, click again removes, shift-click changes the level. Keys A S D F G H J K play the pads, space starts, R toggles record.`));
   gridCells.step = step;
 }
 function drawPlayhead(){
@@ -1123,7 +1127,7 @@ function panelFiles(P){
   P.append(h('div', {className:'row'}, chk('Quantize to Error Correct', true, v => im.quant = v), chk('Long files → patterns + song', true, v => im.asSong = v),
     h('label', {}, 'Measures per pattern', num(4, 1, 99, v => im.chunk = v)), chk('Map non-drum notes', false, v => im.chromatic = v),
     btn('Import…', () => { $('#fMid').onchange = async e => { const f = e.target.files[0]; e.target.value = ''; if (f) try { importMidi(await f.arrayBuffer(), im); } catch(err){ toast(err.message); } }; $('#fMid').click(); })));
-  P.append(h('p', {className:'muted'}, 'Imports into pattern ' + PJ.pat + ' (or the empty patterns from there on). Any PPQ is converted to the 96 PPQ grid.'));
+  P.append(h('p', {className:'muted'}, 'Imports into pattern ' + PJ.pat + ' (or the empty patterns from there on). Any PPQ is converted to the TOM\'s 24 PPQ.'));
   P.append(h('h3', {}, 'Project'));
   P.append(h('div', {className:'row'}, btn('Save project (.json)', saveProjectFile), btn('Load project / .syx…', () => $('#fProj').click()),
     btn('Reset to factory', () => { if (confirm('Replace all patterns, songs and settings with the factory demo?')){ PJ = freshProject(); save(); pushParams(); assignSounds(); render(); } })));
@@ -1133,7 +1137,7 @@ function panelAbout(P){
 <p>A model of the Sequential Circuits TOM (model 420, 1985) built from its v1.6 firmware and cart ROMs. The sounds are the real ROM bytes, played through a model of the voice circuit. The firmware supplied the sequencer timing, the MIDI note map, the velocity curve, the level table and the 7-segment font on the display.</p>
 <ul>
 <li><b>Carts:</b> two 32 KB chips. Each chip has a nibble-wide header: magic 5, A, then the sound count, then a start, length and flags for each sound, in 16-bit words. Samples are 8-bit sign/magnitude, decoded with the AM6070 mu-law companding DAC law (13-bit range).</li>
-<li><b>Sequencer:</b> the Error Correct table in the firmware (2, 4, 6, 8, 12, 16, 24, 32, 48, 96 with 48…1 ticks) puts the TOM grid at 24 PPQ (a 1/96 note). This app runs at 96 PPQ inside and quantizes to that grid.</li>
+<li><b>Sequencer:</b> the Error Correct table in the firmware (2, 4, 6, 8, 12, 16, 24, 32, 48, 96 with 48…1 ticks) puts the TOM's sequencer at 24 PPQ (one tick = a 1/96 note). This app runs at 24 PPQ too.</li>
 <li><b>MIDI:</b> the receive interrupt is on NMI (6850 ACIA at 0x4000). Notes 35–60 go to the voices through the table at 0x343F, notes 65–96 give 32 tunings, 61 is reverse and 62–64 pan. Clock (F8), start (FA), continue (FB), stop (FC), song position and song select are parsed.</li>
 <li><b>Voice clock:</b> the nominal 25 kHz at tuning 16 is an estimate from the ROM audio (kick ~65 Hz, snare ~180 Hz, hats reaching Nyquist). The real clock circuit is in the TM420 service manual, which I couldn't find. You can change it under FX → TOM circuit.</li>
 <li><b>No synthesized sounds:</b> every sound, the metronome included, is ROM data played through the voice model. Your own samples are converted into real cart images first.</li>

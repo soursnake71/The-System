@@ -56,7 +56,7 @@ const TOMP = (() => {
   for (const v of Object.values(TC2290)){ if (v.timeL == null) v.timeL = 375; if (v.timeR == null) v.timeR = 500; }
   // pattern helper: rows {voice: 'x..x' strings}; each char one step; digits 1-7 = level, x = 7, o = 5, '.' rest
   function pat(meas, sig, steps, rows){
-    const ppm = sig[0] * (384 / sig[1]), stepT = ppm / steps, ev = [];
+    const ppm = sig[0] * (96 / sig[1]), stepT = ppm / steps, ev = [];      // 24 PPQ: a whole note is 96 ticks
     for (const [v, s] of Object.entries(rows)){
       const str = s.replace(/\s/g, '');
       for (let k = 0; k < str.length; k++){ const c = str[k]; if (c === '.') continue;

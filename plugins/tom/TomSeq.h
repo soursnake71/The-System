@@ -1,4 +1,4 @@
-// TOM sequencer data for the plugin: the web app's patterns and songs (96 PPQ ticks, TOM grid 24 PPQ) laid out on a
+// TOM sequencer data for the plugin: the web app's patterns and songs (24 PPQ ticks, as the TOM runs) laid out on a
 // tick timeline that follows the host's song position. Song expansion is the same as expandSong() in tom/app.js.
 #pragma once
 #include <algorithm>
@@ -8,7 +8,7 @@
 
 namespace tom {
 
-constexpr int PPQ = 96, WHOLE = PPQ * 4;
+constexpr int PPQ = 24, WHOLE = PPQ * 4;          // the TOM's sequencer clock: 24 ticks a quarter, one tick = a 1/96 note
 struct Ev { int t = 0, i = 0, l = 7, tn = -1, p = -1, r = -1; };     // -1 = use the kit's value
 struct Pattern { int meas = 1, sigN = 4, sigD = 4; std::vector<Ev> ev; bool used = false;
     int length() const { return meas * sigN * (WHOLE / sigD); } };

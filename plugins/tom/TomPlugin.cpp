@@ -262,12 +262,14 @@ juce::MemoryBlock TomProcessor::cartImageOf(int cart, juce::String& err) const {
 /* ---------------- sequencer ---------------- */
 void TomProcessor::loadProjectJson(const juce::var& v) {
     Project p;
+    // projects saved before the sequencer ran at 24 PPQ kept 96 ticks a quarter
+    const bool old96 = (int) v.getProperty("tpq", 96) != 24;
     if (auto* pats = v["patterns"].getArray()) for (int i = 0; i < juce::jmin(100, pats->size()); ++i) {
         const auto& x = (*pats)[i]; if (!x.isObject()) continue;
         auto& P = p.patterns[(size_t) i]; P.used = true; P.meas = juce::jlimit(1, 99, (int) x["meas"]);
         if (auto* s = x["sig"].getArray(); s && s->size() == 2) { P.sigN = juce::jlimit(1, 16, (int) (*s)[0]); P.sigD = juce::jlimit(1, 16, (int) (*s)[1]); }
         if (auto* ev = x["ev"].getArray()) for (auto& e : *ev) {
-            Ev q; q.t = (int) e["t"]; q.i = juce::jlimit(0, MAXI - 1, (int) e["i"]); q.l = e.hasProperty("l") ? juce::jlimit(0, 7, (int) e["l"]) : 7;
+            Ev q; q.t = old96 ? (int) std::lround((double) e["t"] / 4) : (int) e["t"]; q.i = juce::jlimit(0, MAXI - 1, (int) e["i"]); q.l = e.hasProperty("l") ? juce::jlimit(0, 7, (int) e["l"]) : 7;
             if (e.hasProperty("tn")) q.tn = (int) e["tn"]; if (e.hasProperty("p")) q.p = (int) e["p"]; if (e.hasProperty("r")) q.r = (bool) e["r"] ? 1 : 0;
             P.ev.push_back(q);
         }

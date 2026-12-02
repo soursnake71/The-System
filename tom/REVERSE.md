@@ -66,7 +66,7 @@ The firmware reads the cart header at `0x08C9–0x0954`. Tauntek's v1.6 cart-ban
 
 ## Sequencer timing [fw + review]
 
-- **Error Correct** (quantize) table at `0x33B0`. The display values are 2, 4, 6, 8, 12, 16, 24, 32, 48 and 96. The tick counts are 48, 24, 16, 12, 8, 6, 4, 3, 2 and 1. A half note is 48 ticks, so the sequencer runs at **24 PPQ** and its finest step is a 1/96 note. The app stores events at 96 PPQ, which is ×4, and quantizes to that grid.
+- **Error Correct** (quantize) table at `0x33B0`. The display values are 2, 4, 6, 8, 12, 16, 24, 32, 48 and 96. The tick counts are 48, 24, 16, 12, 8, 6, 4, 3, 2 and 1. A half note is 48 ticks, so the sequencer runs at **24 PPQ** and its finest step is a 1/96 note. The app and the plugin run their sequencer at 24 PPQ too (older projects saved at 96 PPQ are scaled down when they load).
 - **Tempo:** there is a reciprocal tempo table at `0x3000`, and the 7-segment font is at `0x3320`. The tempo range is 40–240 BPM [review].
 - **Clock in:** 24, 48 or 96 PPQ. **Clock out:** 0.5, 1, 1.5, 2, 3, 4, 6, 8, 12 or 24 PPQ [review].
 
