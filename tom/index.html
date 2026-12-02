@@ -58,6 +58,19 @@ h3{margin:12px 0 6px;font-size:15px}h3:first-child{margin-top:0}
 #toast.show{opacity:1}
 .meter{width:70px;height:8px;background:#2d3238;border-radius:4px;overflow:hidden;display:inline-block}.meter i{display:block;height:100%;width:0;background:linear-gradient(90deg,#3c6,#fc3 70%,#f43)}
 a{color:var(--acc)}
+.mixer{display:flex;gap:6px;overflow-x:auto;padding-bottom:6px;-webkit-overflow-scrolling:touch}
+.strip{flex:0 0 86px;display:flex;flex-direction:column;align-items:center;gap:5px;background:var(--card2);border:1px solid var(--line);border-radius:8px;padding:6px 4px}
+.strip.off{opacity:.45}.strip.fxm{flex-basis:96px;background:#23272d}
+.strip .nm{font-size:11px;font-weight:600;text-align:center;height:28px;overflow:hidden;line-height:14px;cursor:pointer;width:100%}
+.strip label{display:flex;flex-direction:column;align-items:center;font-size:11px;color:var(--dim);width:100%}
+.strip label input[type=range]{width:74px}
+.strip .v{font-size:12px}
+.strip select{min-height:28px;padding:2px 6px}
+.strip .ms{display:flex;gap:4px}.strip .ms button{min-height:28px;padding:2px 10px}
+.vf{writing-mode:vertical-lr;direction:rtl;height:120px;width:28px !important}
+.mt{width:8px;height:60px;background:#111;border-radius:3px;position:relative;overflow:hidden}
+.mt i{position:absolute;left:0;right:0;bottom:0;height:0;background:linear-gradient(0deg,#3c6,#fc3 70%,#f43)}
+button.zoom.on{background:linear-gradient(#ffd75e,#e8a920);color:#111;border-color:#e8a920}
 #bigpads{display:none;grid-template-columns:repeat(4,1fr);gap:6px;margin-top:8px}
 #bigpads button{min-height:54px;background:#0d0f11;border-color:#3a3f46;font-size:12px}
 #bigpads button.hit{background:#5a1a12}
@@ -67,7 +80,7 @@ a{color:var(--acc)}
 <body>
 <header>
   <span class="t">TOM</span>
-  <button id="bPlay">▶ Play</button><button id="bRec">● Rec</button>
+  <button id="bPlay">▶ Play</button><button id="bRec">● Rec</button><button id="bZoom" class="zoom" title="ZOOM: tap anything to magnify it">ZOOM</button><button id="bDice" title="Random kit and effects">🎲</button>
   <label class="muted">BPM <input id="hTempo" type="number" min="40" max="240" step="1" value="120"></label>
   <span class="meter"><i id="mL"></i></span><span class="meter"><i id="mR"></i></span>
   <span class="sp"></span><span id="stat"></span>
@@ -87,6 +100,7 @@ a{color:var(--acc)}
 <input type="file" id="fMid" accept=".mid,.midi,.rmi,audio/midi" hidden>
 <input type="file" id="fProj" accept=".json,.syx,application/json" hidden>
 <div id="toast"></div>
+<script src="loupe.js"></script>
 <script src="rom.js"></script>
 <script src="midi.js"></script>
 <script src="presets.js"></script>

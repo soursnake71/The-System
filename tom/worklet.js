@@ -137,10 +137,10 @@ class TomProcessor extends AudioWorkletProcessor {
     super();
     const po = (opt && opt.processorOptions) || {};
     this.sr = sampleRate; this.snd = []; this.voices = []; this.queue = [];
-    this.P = {clock:25000, master:0.8, outFc:11500, circuit:true, drive:1.4, choke:true, stack:true, revOn:true, tcOn:true};
+    this.P = {clock:25000, master:0.8, outFc:11500, circuit:true, drive:1.4, choke:true, stack:true, revOn:true, tcOn:true, revSend:1, tcSend:1};
     this.outL = new Biquad(); this.outR = new Biquad(); this.dcL = 0; this.dcR = 0; this.dxL = 0; this.dxR = 0;
     this.rev = new Rev7(sampleRate); this.tc = new TC2290(sampleRate); this.tmp = new Float32Array(2); this.tmp2 = new Float32Array(2);
-    this.setP({}); this.meter = 0; this.peak = [0, 0]; this.active = 0;
+    this.setP({}); this.meter = 0; this.peak = [0, 0]; this.active = 0; this.ipk = {};
     if (po.sounds) po.sounds.forEach((b, i) => { if (b) this.snd[i] = b; });
     if (po.params) this.params(po.params);
     if (po.events) { this.queue = po.events.slice().sort((a, b) => a.f - b.f); }
@@ -195,6 +195,7 @@ class TomProcessor extends AudioWorkletProcessor {
         let y = v.y1; v.y1 = v.hold + cur;
         if (v.fade){ v.fg -= fadeStep; if (v.fg <= 0){ this.voices.splice(vi, 1); continue; } y *= v.fg; }
         if (v.done > 2){ this.voices.splice(vi, 1); continue; }
+        { const a = Math.abs(y) * (v.gl + v.gr); if (a > (this.ipk[v.i] || 0)) this.ipk[v.i] = a; }
         bl += y * v.gl; br += y * v.gr; const m = y * (v.gl + v.gr) * 0.5; sr_ += m * v.rs; st_ += m * v.ts;
       }
       // output stage
@@ -205,6 +206,8 @@ class TomProcessor extends AudioWorkletProcessor {
         const hr = or - this.dxR + this.dcA * this.dcR; this.dxR = or; this.dcR = hr;
         ol = Math.tanh(hl * P.drive) / P.drive; or = Math.tanh(hr * P.drive) / P.drive;
       }
+      // FX mixer: the master send to each unit (its return level is the unit's own level)
+      sr_ *= P.revSend; st_ *= P.tcSend;
       if (P.revOn){ this.rev.run(sr_, tmp); ol += tmp[0]; or += tmp[1]; }
       if (P.tcOn){ this.tc.run(st_ * 0.7, st_ * 0.7, tmp2); ol += tmp2[0]; or += tmp2[1]; }
       ol *= P.master; or *= P.master;
@@ -215,7 +218,7 @@ class TomProcessor extends AudioWorkletProcessor {
     }
     this.meter += N;
     if (this.meter > this.sr / 25){ this.meter = 0; const act = []; for (const v of this.voices) if (!v.fade) act.push(v.i);
-      this.port.postMessage({type:'meter', l:this.peak[0], r:this.peak[1], act, f:currentFrame}); this.peak[0] = this.peak[1] = 0; }
+      this.port.postMessage({type:'meter', l:this.peak[0], r:this.peak[1], act, pk:this.ipk, f:currentFrame}); this.peak[0] = this.peak[1] = 0; this.ipk = {}; }
     return true;
   }
 }

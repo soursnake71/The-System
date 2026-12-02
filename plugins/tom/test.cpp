@@ -21,7 +21,7 @@ int main(int argc, char** argv) {
         const double d = std::atof(v.c_str()); const bool b = v == "true" || v == "1";
         if (k == "engine.clock") ep.clock = d; else if (k == "engine.master") ep.master = d; else if (k == "engine.outFc") ep.outFc = d;
         else if (k == "engine.circuit") ep.circuit = b; else if (k == "engine.drive") ep.drive = d; else if (k == "engine.choke") ep.choke = b;
-        else if (k == "engine.revOn") ep.revOn = b; else if (k == "engine.tcOn") ep.tcOn = b;
+        else if (k == "engine.revOn") ep.revOn = b; else if (k == "engine.tcOn") ep.tcOn = b; else if (k == "engine.revSend") ep.revSend = d; else if (k == "engine.tcSend") ep.tcSend = d;
         else if (k == "rev.type") rp.type = tom::erTypeOf(v); else if (k == "rev.rt") rp.rt = d; else if (k == "rev.hf") rp.hf = d; else if (k == "rev.pre") rp.pre = d;
         else if (k == "rev.size") rp.size = d; else if (k == "rev.er") rp.er = d; else if (k == "rev.rev") rp.rev = d; else if (k == "rev.diff") rp.diff = d;
         else if (k == "rev.hpf") rp.hpf = d; else if (k == "rev.lpf") rp.lpf = d; else if (k == "rev.gate") rp.gate = b; else if (k == "rev.thr") rp.thr = d;

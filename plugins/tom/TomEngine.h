@@ -165,7 +165,7 @@ private:
 };
 
 /* ---------------- the TOM ---------------- */
-struct EngineParams { double clock = 25000, master = 0.8, outFc = 11500; bool circuit = true; double drive = 1.4; bool choke = true, stack = true, revOn = true, tcOn = true; };
+struct EngineParams { double clock = 25000, master = 0.8, outFc = 11500; bool circuit = true; double drive = 1.4; bool choke = true, stack = true, revOn = true, tcOn = true; double revSend = 1, tcSend = 1; };
 struct Hit { int i = 0, l = 7, tn = 16, p = 1; bool r = false; double rs = 0, ts = 0; bool stack = true; };
 
 class Engine {
@@ -228,6 +228,7 @@ public:
                 ol = std::tanh(hl * P.drive) / P.drive; orr = std::tanh(hr * P.drive) / P.drive;
             }
             float tmp[2];
+            sr_ *= P.revSend; st_ *= P.tcSend;      // FX mixer: master sends
             if (P.revOn) { rev.run(sr_, tmp); ol += tmp[0]; orr += tmp[1]; }
             if (P.tcOn) { tc.run(st_ * 0.7, st_ * 0.7, tmp); ol += tmp[0]; orr += tmp[1]; }
             ol *= P.master; orr *= P.master;

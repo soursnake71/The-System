@@ -42,9 +42,10 @@ function freshProject(){
   // v2: instruments are bank * 8 + pad; bank 0 is the internal set, banks 1.. are the cartridges listed in PJ.banks
   return {v:2, tempo:120, pat:0, song:0, banks:[], bank:0, cartBank:1, kitName:'Factory', kit:TOMP.kit('Factory'),
     patterns:TOMP.demoPatterns(), songs:TOMP.demoSongs(),
-    rec:{ec:5, metro:true, improv:0, stack:false, autoRepeat:false, quant:true, clickInst:5},
+    rec:{ec:5, metro:true, improv:0, stack:false, autoRepeat:false, quant:true, clickInst:5, ppq:24},
+    mix:{mute:{}, solo:{}},
     fx:{revName:'1 Rev1 Hall', rev:{...TOMP.REV7['1 Rev1 Hall']}, tcName:'Dynamic 1/8 dot', tc:{...TOMP.TC2290['Dynamic 1/8 dot']}, revOn:true, tcOn:true},
-    engine:{clock:25000, outFc:11500, circuit:true, drive:1.4, choke:true, master:0.8},
+    engine:{clock:25000, outFc:11500, circuit:true, drive:1.4, choke:true, master:0.8, revSend:1, tcSend:1},
     midi:{ch:1, mode:1, inId:'all', outId:'', notesOut:true, bankCh:false, clockIn:0, clockOut:24, thru:false, learn:{}},
     foot:0, sr:'auto', songLoop:false};
 }
@@ -180,7 +181,7 @@ async function ensureAudio(){
   await ctx.audioWorklet.addModule('worklet.js');
   node = new AudioWorkletNode(ctx, 'tom-engine', {numberOfInputs:0, outputChannelCount:[2]});
   node.connect(ctx.destination);
-  node.port.onmessage = e => { const m = e.data; if (m.type === 'meter'){ $('#mL').style.width = Math.min(100, m.l * 100) + '%'; $('#mR').style.width = Math.min(100, m.r * 100) + '%'; meterMask = m.act || []; } };
+  node.port.onmessage = e => { const m = e.data; if (m.type === 'meter'){ $('#mL').style.width = Math.min(100, m.l * 100) + '%'; $('#mR').style.width = Math.min(100, m.r * 100) + '%'; meterMask = m.act || []; UI.ipk = m.pk || {}; if (UI.tab === 'mixer') mixMeters(); } };
   node.port.postMessage(engineMsg());
   assignSounds(); status();
 }
@@ -192,7 +193,9 @@ function hitParams(i, ov = {}){
   const k = kitOf(i);
   return {i, l:ov.l != null ? ov.l : k.vol, tn:ov.tn != null ? ov.tn : k.tn, p:ov.p != null ? ov.p : k.pan, r:ov.r != null ? ov.r : k.rev, rs:k.rs, ts:k.ts};
 }
-function sendHits(list){ if (!node || !list.length) return; node.port.postMessage({type:'hits', hits:list.map(x => ({...x.h, f:Math.round(x.t * ctx.sampleRate)}))}); }
+// mixer: muted (or not soloed while something is) instruments don't sound; the metronome always does
+const muted = i => { const M = PJ.mix || {mute:{}, solo:{}}; return !!M.mute[i] || (Object.values(M.solo).some(Boolean) && !M.solo[i]); };
+function sendHits(list){ if (!node) return; list = list.filter(x => x.h.click || !muted(x.h.i)); if (!list.length) return; node.port.postMessage({type:'hits', hits:list.map(x => ({...x.h, f:Math.round(x.t * ctx.sampleRate)}))}); }
 function playNow(i, ov){ if (!ctx) return; const hp = hitParams(i, ov); sendHits([{t:ctx.currentTime + 0.003, h:hp}]); midiNote(i, hp.l, 0); flashPad(i); }
 
 /* ---------------- sequencer ---------------- */
@@ -266,7 +269,7 @@ function processTick(t){
   // metronome
   const beat = WHOLE / c.p.sig[1];
   if (PJ.rec.metro && (seq.rec || UI.metroAlways) && seq.tick % beat === 0){ const ci = PJ.rec.clickInst, acc = seq.tick % (beat * c.p.sig[0]) === 0;
-    if (SND[ci]) hits.push({t, h:{...hitParams(ci, {l:acc ? 7 : 3, tn:acc ? 20 : 16, p:1}), rs:0, ts:0, stack:true}}); }
+    if (SND[ci]) hits.push({t, h:{...hitParams(ci, {l:acc ? 7 : 3, tn:acc ? 20 : 16, p:1}), rs:0, ts:0, stack:true, click:true}}); }
   // MIDI clock out (24 PPQ = every 4 ticks) and clock-out pulses
   if (seq.tick % 4 === 0) midiClock(t);
   sendHits(hits);
@@ -306,7 +309,8 @@ function nowTick(){
 function addNote(i, tick, hp, exact){
   const c = seq.cur; if (!c) return;
   let t = tick;
-  if (!exact && PJ.rec.quant){ const g = ecTicks(); t = Math.round(t / g) * g; } else t = Math.round(t);
+  const res = PPQ / (PJ.rec.ppq || 24);              // 24 PPQ (the TOM's own resolution) = steps of 4 ticks; 96 PPQ = every tick
+  if (!exact && PJ.rec.quant){ const g = ecTicks(); t = Math.round(t / g) * g; } else t = Math.round(t / res) * res;
   t = ((t % c.len) + c.len) % c.len;
   const p = c.p;
   if (!PJ.rec.stack) p.ev = p.ev.filter(e => !(e.t === t && e.i === i));
@@ -435,7 +439,9 @@ const LEARN = {
   'TC 2290 level': v => { PJ.fx.tc.level = v; pushParams(); },
   'TC 2290 feedback': v => { PJ.fx.tc.fb = v * 0.95; pushParams(); },
   'TC 2290 duck': v => { PJ.fx.tc.duck = v; pushParams(); },
-  'Output filter': v => { PJ.engine.outFc = Math.round(3000 + v * 15000); pushParams(); }
+  'Output filter': v => { PJ.engine.outFc = Math.round(3000 + v * 15000); pushParams(); },
+  'Random kit (CC ≥ 64)': v => { if (v >= 0.5) randomKit(); },
+  'Random effects (CC ≥ 64)': v => { if (v >= 0.5) randomFx(); }
 };
 for (let i = 0; i < 8; i++){
   LEARN[INST_NAMES[i] + ' tune'] = v => { kitOf(i).tn = Math.round(v * 31); save(); };
@@ -727,7 +733,7 @@ function importMidi(buf, opts){
   }
   if (!notes.length){ toast('No drum notes found (GM drum notes 35-60 map to the TOM voices)'); return; }
   const sig = m.sigs[0] ? [m.sigs[0].n, m.sigs[0].d] : [4, 4], ml = sig[0] * WHOLE / sig[1];
-  const g = opts.quant ? ecTicks() : 1;
+  const g = opts.quant ? ecTicks() : PPQ / (PJ.rec.ppq || 24);
   notes.forEach(n => n.t = Math.round(n.t / g) * g);
   const total = Math.max(1, Math.ceil((Math.max(...notes.map(n => n.t)) + 1) / ml));
   if (m.tempos[0]) setTempo(m.tempos[0].bpm);
@@ -778,7 +784,7 @@ function cartWav(si){
 }
 
 /* ---------------- panels ---------------- */
-const TABS = [['pattern', 'Pattern'], ['song', 'Song'], ['kit', 'Kit'], ['fx', 'FX'], ['midi', 'MIDI'], ['files', 'Files'], ['about', 'Info']];
+const TABS = [['pattern', 'Pattern'], ['song', 'Song'], ['kit', 'Kit'], ['mixer', 'Mixer'], ['fx', 'FX'], ['random', 'Random'], ['midi', 'MIDI'], ['files', 'Files'], ['about', 'Info']];
 function render(){ fpRender(); renderTabs(); renderPanel(); status(); $('#hTempo').value = PJ.tempo; knobDraw(); }
 function renderTabs(){ const n = $('#tabs'); n.innerHTML = ''; for (const [k, t] of TABS) n.append(h('button', {className:UI.tab === k ? 'on' : '', on:{click:() => { UI.tab = k; renderTabs(); renderPanel(); }}}, t)); }
 function renderIfTab(t){ if (UI.tab === t) renderPanel(); }
@@ -790,7 +796,7 @@ const chk = (label, val, onch) => h('label', {}, h('input', {type:'checkbox', ch
 const btn = (t, f, on) => h('button', {className:on ? 'on' : '', on:{click:f}}, t);
 function renderPanel(){
   const P = $('#panel'); P.innerHTML = '';
-  ({pattern:panelPattern, song:panelSong, kit:panelKit, fx:panelFx, midi:panelMidi, files:panelFiles, about:panelAbout})[UI.tab](P);
+  ({pattern:panelPattern, song:panelSong, kit:panelKit, fx:panelFx, random:panelRandom, mixer:panelMixer, midi:panelMidi, files:panelFiles, about:panelAbout})[UI.tab](P);
 }
 let gridCells = null;
 function panelPattern(P){
@@ -804,7 +810,7 @@ function panelPattern(P){
     h('label', {}, 'Level', sel([7, 6, 5, 4, 3, 2, 1, 0], UI.lvl, v => UI.lvl = +v))));
   P.append(h('div', {className:'row'},
     chk('Metronome', PJ.rec.metro, v => { PJ.rec.metro = v; save(); }), h('label', {}, 'Click', sel([...SND.keys()].filter(i => SND[i]).map(i => [i, slotLabel(i)]), PJ.rec.clickInst, v => { PJ.rec.clickInst = +v; save(); })), chk('Click on play', UI.metroAlways, v => UI.metroAlways = v),
-    chk('Quantize', PJ.rec.quant, v => { PJ.rec.quant = v; save(); }), chk('Stack', PJ.rec.stack, v => { PJ.rec.stack = v; save(); }), chk('Auto repeat', PJ.rec.autoRepeat, v => { PJ.rec.autoRepeat = v; save(); }),
+    chk('Quantize', PJ.rec.quant, v => { PJ.rec.quant = v; save(); }), h('label', {}, 'Resolution', sel([[24, '24 PPQ (TOM)'], [96, '96 PPQ']], PJ.rec.ppq || 24, v => { PJ.rec.ppq = +v; save(); })), chk('Stack', PJ.rec.stack, v => { PJ.rec.stack = v; save(); }), chk('Auto repeat', PJ.rec.autoRepeat, v => { PJ.rec.autoRepeat = v; save(); }),
     h('label', {}, 'Improv %', num(PJ.rec.improv, 0, 99, v => { PJ.rec.improv = v; save(); }))));
   P.append(h('div', {className:'row'},
     btn('◀ Reframe', () => { reframe(p, -ecTicks()); save(); renderPanel(); }), btn('Reframe ▶', () => { reframe(p, ecTicks()); save(); renderPanel(); }),
@@ -947,6 +953,110 @@ function panelFx(P){
     chk('Hat choke', E.choke, v => { E.choke = v; upd(); })));
   P.append(h('div', {className:'row'}, h('label', {}, 'Audio sample rate', sel([['auto', 'Device default'], 44100, 48000, 88200, 96000], PJ.sr, v => { PJ.sr = v; save(); restartAudio().then(status); }))));
 }
+/* ---------------- mixer and FX mixer (as on the Omega XR10) ---------------- */
+// a strip per pad of the bank on the pads (level, pan, REV7 send, TC send, mute, solo, meter), then the FX mixer:
+// the master send into each unit, its return, on / off, and the main volume
+function panelMixer(P){
+  if (!PJ.mix) PJ.mix = {mute:{}, solo:{}};
+  const M = PJ.mix, E = PJ.engine, fx = PJ.fx, b = PJ.bank;
+  P.append(h('div', {className:'row'}, h('label', {}, 'Bank', sel([...Array(NB()).keys()].map(k => [k, String(k).padStart(2, '0') + ' ' + bankName(k)]), b, v => { PJ.bank = +v; if (+v > 0) PJ.cartBank = +v; save(); fpRender(); renderPanel(); })),
+    btn('Clear mutes / solos', () => { PJ.mix = {mute:{}, solo:{}}; save(); renderPanel(); })));
+  const strips = h('div', {className:'mixer'});
+  const vfader = (val, min, max, step, onch) => h('input', {type:'range', min, max, step, value:val, className:'vf', on:{input:e => onch(+e.target.value)}});
+  for (let k = 0; k < 8; k++){
+    const i = b * 8 + k, e = kitOf(i);
+    const lv = h('span', {className:'v'}, String(e.vol));
+    strips.append(h('div', {className:'strip' + (muted(i) ? ' off' : '')},
+      h('div', {className:'nm', title:slotLabel(i), on:{click:() => { ensureAudio(); playNow(i); }}}, (k + 1) + ' ' + slotLabel(i)),
+      h('div', {className:'mt'}, h('i', {id:'mt' + i})),
+      vfader(e.vol, 0, 7, 1, v => { e.vol = v; lv.textContent = v; save(); }), lv,
+      sel([[0, 'L'], [1, 'C'], [2, 'R']], e.pan, v => { e.pan = +v; save(); }),
+      h('label', {}, 'REV7', h('input', {type:'range', min:0, max:1, step:0.01, value:e.rs, on:{input:ev => { e.rs = +ev.target.value; save(); }}})),
+      h('label', {}, 'TC', h('input', {type:'range', min:0, max:1, step:0.01, value:e.ts, on:{input:ev => { e.ts = +ev.target.value; save(); }}})),
+      h('div', {className:'ms'}, btn('M', () => { M.mute[i] = !M.mute[i]; save(); renderPanel(); }, M.mute[i]), btn('S', () => { M.solo[i] = !M.solo[i]; save(); renderPanel(); }, M.solo[i]))));
+  }
+  // the FX mixer and master
+  const upd = () => pushParams();
+  strips.append(h('div', {className:'strip fxm'},
+    h('div', {className:'nm'}, 'FX MIXER'),
+    h('label', {}, 'REV7 send', vfader(E.revSend ?? 1, 0, 1.5, 0.01, v => { E.revSend = v; upd(); })),
+    h('label', {}, 'REV7 return', vfader(fx.rev.level, 0, 1.5, 0.01, v => { fx.rev.level = v; upd(); })),
+    btn('REV7 ' + (fx.revOn ? 'on' : 'off'), () => { fx.revOn = !fx.revOn; upd(); renderPanel(); }, fx.revOn)));
+  strips.append(h('div', {className:'strip fxm'},
+    h('div', {className:'nm'}, ' '),
+    h('label', {}, 'TC send', vfader(E.tcSend ?? 1, 0, 1.5, 0.01, v => { E.tcSend = v; upd(); })),
+    h('label', {}, 'TC return', vfader(fx.tc.level, 0, 1.5, 0.01, v => { fx.tc.level = v; upd(); })),
+    btn('TC ' + (fx.tcOn ? 'on' : 'off'), () => { fx.tcOn = !fx.tcOn; upd(); renderPanel(); }, fx.tcOn)));
+  strips.append(h('div', {className:'strip fxm'},
+    h('div', {className:'nm'}, 'MAIN'),
+    h('div', {className:'mt'}, h('i', {id:'mtL'})), h('div', {className:'mt'}, h('i', {id:'mtR'})),
+    h('label', {}, 'Volume', vfader(E.master, 0, 1, 0.01, v => { E.master = v; upd(); knobDraw(); }))));
+  P.append(strips);
+  P.append(h('p', {className:'muted'}, 'Level is the TOM\'s own 8-step volume (the firmware level table). Pan is the TOM\'s L / C / R. M mutes a sound, S solos it (the metronome always plays). The FX mixer sets how much of all the sends reaches each unit and how much of each comes back.'));
+}
+function mixMeters(){
+  const pk = UI.ipk || {}, hold = UI.mhold || (UI.mhold = {});
+  for (let k = 0; k < 8; k++){ const i = PJ.bank * 8 + k, el = document.getElementById('mt' + i);
+    hold[i] = Math.max(pk[i] || 0, (hold[i] || 0) * 0.82);                // falls back like a meter
+    if (el) el.style.height = Math.min(100, hold[i] * 160).toFixed(1) + '%'; }
+  const l = document.getElementById('mtL'), r = document.getElementById('mtR');
+  if (l) l.style.height = $('#mL').style.width; if (r) r.style.height = $('#mR').style.width;
+}
+/* ---------------- random kit and effects ---------------- */
+// RANDOM: rolls a kit (ROM sounds from the loaded carts, tunings, levels, pan, reverse, sends) or the effects
+// (REV7 program + TC 2290 settings), always in ranges that stay musical; UNDO puts back what was there before.
+const RND = {sounds:true, roles:true, tune:true, spread:4, levels:true, pan:true, rev:false, sends:true, scope:'bank'};
+const rint = (a, b) => a + Math.floor(Math.random() * (b - a + 1)), rr = (a, b) => a + Math.random() * (b - a), pick = a => a[Math.floor(Math.random() * a.length)];
+let undoKit = null, undoFx = null;
+function randomKit(o = RND){
+  if (!ROM.carts.length){ toast('Import cartridges first: the random kit picks ROM sounds'); return; }
+  undoKit = JSON.stringify({kit:PJ.kit});
+  const banks = o.scope === 'all' ? [...Array(NB()).keys()] : [PJ.bank];
+  const all = []; for (const c of ROM.carts) c.sounds.forEach((sn, k) => all.push({id:c.id + '/' + k, k}));
+  for (const b of banks) for (let k = 0; k < 8; k++){
+    const i = b * 8 + k, e = kitOf(i);
+    if (o.sounds && all.length){
+      // keep drum roles: pad k takes pad k of some cart (carts keep their sounds in a similar order); else any sound
+      const same = all.filter(x => x.k === k);
+      e.src = pick(o.roles && same.length ? same : all).id;
+    }
+    if (o.tune) e.tn = clamp(16 + rint(-o.spread, o.spread), 0, 31);
+    if (o.levels) e.vol = rint(4, 7);
+    if (o.pan) e.pan = Math.random() < 0.5 ? 1 : pick([0, 2]);
+    if (o.rev) e.rev = Math.random() < 0.15;
+    if (o.sends){ e.rs = +(Math.random() < 0.6 ? rr(0, 0.45) : 0).toFixed(2); e.ts = +(Math.random() < 0.3 ? rr(0, 0.4) : 0).toFixed(2); }
+  }
+  assignSounds(); pushParams(); render(); toast('Random kit: ' + (banks.length > 1 ? 'all ' + banks.length + ' banks' : 'bank ' + String(PJ.bank).padStart(2, '0')));
+  ensureAudio().then(() => { for (let k = 0; k < 4; k++) setTimeout(() => playNow(banks[0] * 8 + [0, 1, 5, 7][k]), k * 180); });
+}
+function randomFx(){
+  undoFx = JSON.stringify(PJ.fx);
+  const fx = PJ.fx, type = pick(['hall', 'room', 'plate', 'random', 'gate', 'reverse']);
+  const gate = type === 'gate' || (type !== 'reverse' && Math.random() < 0.1);
+  fx.revName = 'Random'; fx.rev = {type, rt:+rr(type === 'room' ? 0.4 : 0.8, type === 'hall' ? 5 : 3).toFixed(1), hf:+rr(0.35, 0.9).toFixed(2), pre:rint(0, 60), size:+rr(0.5, 2).toFixed(2),
+    er:+rr(0.2, 1).toFixed(2), rev:+rr(type === 'reverse' ? 0.05 : 0.4, 0.95).toFixed(2), diff:+rr(0.55, 0.8).toFixed(2), hpf:rint(40, 200), lpf:rint(5000, 12000),
+    gate, thr:rint(-40, -24), hold:rint(100, 350), erScale:type === 'reverse' ? +rr(3, 7).toFixed(1) : +rr(0.6, 1.6).toFixed(1), level:+rr(0.5, 0.9).toFixed(2)};
+  const sync = Math.random() < 0.7;
+  fx.tcName = 'Random'; fx.tc = {sync:sync ? pick(['1/4', '1/8', '1/8d', '1/16', '1/4d', '1/8t', '1/2']) : '', timeL:rint(20, 700), timeR:rint(20, 900), fb:+rr(0.1, 0.7).toFixed(2), pp:Math.random() < 0.4,
+    hicut:rint(2500, 9000), locut:rint(60, 400), mdepth:+rr(0, 3).toFixed(1), mrate:+rr(0.1, 1.5).toFixed(2), duck:+rr(0, 0.9).toFixed(2), thr:rint(-36, -18), release:rint(100, 800), level:+rr(0.35, 0.75).toFixed(2)};
+  fx.revOn = true; fx.tcOn = Math.random() < 0.85;
+  pushParams(); render(); toast('Random effects: REV7 ' + type + (gate ? ' gate' : '') + ', TC ' + (fx.tcOn ? (sync ? fx.tc.sync : fx.tc.timeL + ' ms') : 'off'));
+}
+function panelRandom(P){
+  P.append(h('h3', {}, 'Random kit'));
+  P.append(h('div', {className:'row'},
+    h('label', {}, 'Roll', sel([['bank', 'the bank on the pads (' + String(PJ.bank).padStart(2, '0') + ' ' + bankName(PJ.bank) + ')'], ['all', 'every bank']], RND.scope, v => RND.scope = v)),
+    btn('🎲 Random kit', () => randomKit()), btn('Undo', () => { if (!undoKit) return; PJ.kit = JSON.parse(undoKit).kit; undoKit = null; assignSounds(); pushParams(); render(); toast('Kit restored'); })));
+  P.append(h('div', {className:'row'},
+    chk('Sounds (from every loaded cart)', RND.sounds, v => RND.sounds = v), chk('Keep drum roles', RND.roles, v => RND.roles = v),
+    chk('Tuning', RND.tune, v => RND.tune = v), h('label', {}, '± steps', num(RND.spread, 0, 15, v => RND.spread = v)),
+    chk('Levels', RND.levels, v => RND.levels = v), chk('Pan', RND.pan, v => RND.pan = v), chk('Reverse', RND.rev, v => RND.rev = v), chk('Sends', RND.sends, v => RND.sends = v)));
+  P.append(h('p', {className:'muted'}, 'Every sound is ROM data from your carts: the roll picks which cart sound each pad plays (with "Keep drum roles", pad n takes pad n of some cart), and its tuning, level, pan and effect sends. Nothing is synthesized.'));
+  P.append(h('h3', {}, 'Random effects'));
+  P.append(h('div', {className:'row'}, btn('🎲 Random REV7 + TC 2290', randomFx),
+    btn('Undo', () => { if (!undoFx) return; PJ.fx = JSON.parse(undoFx); undoFx = null; pushParams(); render(); toast('Effects restored'); })));
+  P.append(h('p', {className:'muted'}, 'A REV7 program (hall, room, plate, random, gate or reverse early reflections, with time, damping, pre-delay, size, levels and filters) and TC 2290 settings (synced or free delay, feedback, ping-pong, modulation, filters, ducking), kept in useful ranges. The 🎲 key at the top rolls both.'));
+}
 function panelMidi(P){
   const M = PJ.midi;
   P.append(h('div', {className:'row'}, btn(midi ? 'MIDI on' : 'Enable MIDI', midiEnable, !!midi),
@@ -1033,12 +1143,16 @@ function panelAbout(P){
 
 /* ---------------- header ---------------- */
 $('#bPlay').onclick = () => { ensureAudio(); seq.playing ? stop() : play(); };
+$('#bDice').onclick = () => { ensureAudio(); randomKit(); randomFx(); };
 $('#bRec').onclick = () => { ensureAudio(); seq.rec = !seq.rec; if (seq.rec && !seq.playing) play(false); fpRender(); };
 $('#hTempo').onchange = e => setTempo(+e.target.value);
 
 /* ---------------- boot ---------------- */
 window.TOMAPP = {get PJ(){ return PJ; }, onMidi, seq, UI, timeline, padHit};
 buildFP(); render();
+// ZOOM: the same magnifier as the other Omega apps (loupe.js): tap the faceplate or a page to see it 3x and use it there
+if (window.OmegaLoupe) OmegaLoupe.attach({button:$('#bZoom'), root:$('#fp'), avoid:document.querySelector('header'),
+  pick:e => $('#fp').contains(e.target) ? $('#fp') : $('#panel').contains(e.target) ? $('#panel') : null});
 (async () => { const files = await TOMROM.load(); if (files) try { FILES = files; await rebuild(false); } catch(e){} if (!ROM.carts.length) $('#romgate').classList.add('show'); })();
 if ('serviceWorker' in navigator && !window.AndroidTom) navigator.serviceWorker.register('sw.js').catch(() => {});
 })();

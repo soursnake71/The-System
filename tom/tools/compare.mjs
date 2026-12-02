@@ -56,11 +56,12 @@ const configs = [
   ['no circuit', {revOn:false, tcOn:false, circuit:false}, {}, {}],
   ['hall + dynamic delay', {}, {type:'hall', rt:2.6, hf:0.55, pre:30, size:1.45, er:0.45, rev:0.8}, {sync:'1/8d', fb:0.4, duck:0.8, thr:-28, release:350, bpm:118}],
   ['gate reverb + ping-pong', {clock:23000, drive:2.2, outFc:8000}, {type:'gate', gate:true, thr:-34, hold:230, rt:1.6}, {sync:'1/8', pp:true, fb:0.45}],
-  ['reverse gate + flanger', {choke:false}, {type:'reverse', erScale:6, er:1, rev:0.1}, {timeL:2, timeR:3, fb:0.7, mdepth:3, mrate:0.25, duck:0}]
+  ['reverse gate + flanger', {choke:false}, {type:'reverse', erScale:6, er:1, rev:0.1}, {timeL:2, timeR:3, fb:0.7, mdepth:3, mrate:0.25, duck:0}],
+  ['FX mixer sends 0.4 / 1.3', {revSend:0.4, tcSend:1.3}, {type:'plate', rt:2}, {sync:'1/4', fb:0.5}]
 ];
 let ok = true;
 for (const [name, e, r, t] of configs){
-  const engine = {clock:25000, master:0.8, outFc:11500, circuit:true, drive:1.4, choke:true, revOn:true, tcOn:true, ...e};
+  const engine = {clock:25000, master:0.8, outFc:11500, circuit:true, drive:1.4, choke:true, revOn:true, tcOn:true, revSend:1, tcSend:1, ...e};
   const rev = {type:'hall', rt:2.2, hf:0.6, pre:20, size:1, er:0.5, rev:0.7, diff:0.7, hpf:60, lpf:9000, gate:false, thr:-30, hold:180, erScale:1, level:0.8, ...r};
   const tc = {timeL:375, timeR:500, sync:'', fb:0.35, pp:false, hicut:6000, locut:120, mdepth:2, mrate:0.6, duck:0.5, thr:-24, release:250, level:0.6, bpm:120, ...t};
   const [jl, jr] = renderJS(engine, rev, tc, hits), [cl, cr] = renderCpp(engine, rev, tc, hits, name.replace(/\W+/g, '_'));
