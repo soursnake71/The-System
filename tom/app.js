@@ -1,0 +1,870 @@
+/* TOM 420: faceplate, sequencer (96 PPQ inside, TOM's 24 PPQ grid), song mode, MIDI, file I/O. */
+(() => {
+'use strict';
+const $ = s => document.querySelector(s), h = (tag, attrs = {}, ...kids) => { const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)){ if (k === 'on') for (const [ev, f] of Object.entries(v)) e.addEventListener(ev, f); else if (k === 'style') e.style.cssText = v; else if (k in e && k !== 'list') e[k] = v; else e.setAttribute(k, v); }
+  for (const c of kids.flat()) if (c != null) e.append(c.nodeType ? c : String(c)); return e; };
+const toast = (m, ms = 1800) => { const t = $('#toast'); t.textContent = m; t.classList.add('show'); clearTimeout(toast.t); toast.t = setTimeout(() => t.classList.remove('show'), ms); };
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const PPQ = 96, WHOLE = PPQ * 4;
+const INST_NAMES = ['Bass', 'Snare', 'Tom 1', 'Tom 2', 'Open Hat', 'Closed Hat', 'Crash', 'Claps'];
+
+/* ---------------- project state ---------------- */
+function freshProject(){
+  return {v:1, tempo:120, pat:0, song:0, cart:1, kitName:'Factory', kit:TOMP.kit('Factory'),
+    patterns:TOMP.demoPatterns(), songs:TOMP.demoSongs(),
+    rec:{ec:5, metro:true, improv:0, stack:false, autoRepeat:false, quant:true},
+    fx:{revName:'1 Rev1 Hall', rev:{...TOMP.REV7['1 Rev1 Hall']}, tcName:'Dynamic 1/8 dot', tc:{...TOMP.TC2290['Dynamic 1/8 dot']}, revOn:true, tcOn:true},
+    engine:{clock:25000, outFc:11500, circuit:true, drive:1.4, choke:true, master:0.8},
+    midi:{ch:1, mode:1, inId:'all', outId:'', notesOut:true, clockIn:0, clockOut:24, thru:false, learn:{}},
+    foot:0, sr:'auto', songLoop:false};
+}
+let PJ;
+try { PJ = JSON.parse(localStorage.getItem('tom-project') || 'null'); } catch(e){ PJ = null; }
+if (!PJ || PJ.v !== 1) PJ = freshProject();
+{ const f = freshProject(); for (const k of Object.keys(f)) if (PJ[k] == null) PJ[k] = f[k]; for (const k of ['rec', 'fx', 'engine', 'midi']) PJ[k] = Object.assign({}, f[k], PJ[k]); PJ.fx.rev = Object.assign({}, f.fx.rev, PJ.fx.rev); PJ.fx.tc = Object.assign({}, f.fx.tc, PJ.fx.tc); }
+let saveT = 0; const save = () => { clearTimeout(saveT); saveT = setTimeout(() => { try { localStorage.setItem('tom-project', JSON.stringify(PJ)); } catch(e){} }, 400); };
+
+/* ---------------- ROMs ---------------- */
+let ROM = {carts:[], firmware:null}, SND = new Array(16).fill(null), SNDNAME = new Array(16).fill('');
+function internalCart(){ return ROM.carts.find(c => c.file === 'TOMinbth') || ROM.carts[0]; }
+function assignSounds(){
+  const ic = internalCart(), cc = ROM.carts[PJ.cart] && ROM.carts[PJ.cart] !== ic ? ROM.carts[PJ.cart] : null;
+  for (let i = 0; i < 16; i++){ SND[i] = null; SNDNAME[i] = ''; }
+  if (ic) ic.sounds.slice(0, 8).forEach((s, i) => { SND[i] = s.bytes; SNDNAME[i] = s.name; });
+  if (cc) cc.sounds.slice(0, 8).forEach((s, i) => { SND[8 + i] = s.bytes; SNDNAME[8 + i] = cc.name.replace(/^(SCI|Drumware) /, '') + ' ' + (i + 1); });
+  if (node) for (let i = 0; i < 16; i++) node.port.postMessage({type:'snd', i, bytes:SND[i] || new Uint8Array(0)});
+  $('#romgate').classList.toggle('show', !ic);
+}
+async function useFiles(files, persist){
+  const r = TOMROM.build(files);
+  if (!r.carts.length){ toast('No TOM cart images found in those files'); return; }
+  ROM = r; if (persist) try { await TOMROM.save(files); } catch(e){}
+  if (!ROM.carts[PJ.cart] || ROM.carts[PJ.cart] === internalCart()) PJ.cart = ROM.carts.findIndex(c => c !== internalCart());
+  if (PJ.cart < 0) PJ.cart = 0;
+  assignSounds(); render(); toast(ROM.carts.length + ' carts loaded' + (ROM.firmware ? ', firmware found' : ''));
+}
+$('#fRom').onchange = async e => { try { await useFiles(await TOMROM.fromFileList([...e.target.files]), true); } catch(err){ toast('Could not read: ' + err.message); } e.target.value = ''; };
+$('#gateLoad').onclick = () => { ensureAudio(); $('#fRom').click(); };
+
+/* ---------------- audio ---------------- */
+let ctx = null, node = null, meterMask = 0;
+function engineMsg(){ return {type:'params', engine:{...PJ.engine, choke:PJ.engine.choke, stack:true, revOn:PJ.fx.revOn, tcOn:PJ.fx.tcOn}, rev:PJ.fx.rev, tc:{...PJ.fx.tc, bpm:PJ.tempo}}; }
+const pushParams = () => { if (node) node.port.postMessage(engineMsg()); save(); };
+async function ensureAudio(){
+  if (ctx){ if (ctx.state !== 'running') await ctx.resume(); return; }
+  const opt = {latencyHint:'interactive'}; if (PJ.sr !== 'auto') opt.sampleRate = +PJ.sr;
+  try { ctx = new AudioContext(opt); } catch(e){ ctx = new AudioContext(); }
+  await ctx.audioWorklet.addModule('worklet.js');
+  node = new AudioWorkletNode(ctx, 'tom-engine', {numberOfInputs:0, outputChannelCount:[2]});
+  node.connect(ctx.destination);
+  node.port.onmessage = e => { const m = e.data; if (m.type === 'meter'){ $('#mL').style.width = Math.min(100, m.l * 100) + '%'; $('#mR').style.width = Math.min(100, m.r * 100) + '%'; meterMask = m.mask; } };
+  node.port.postMessage(engineMsg());
+  assignSounds(); status();
+}
+async function restartAudio(){ const was = seq.playing; stop(); if (ctx){ try { await ctx.close(); } catch(e){} } ctx = null; node = null; await ensureAudio(); if (was) play(); }
+document.addEventListener('pointerdown', () => { if (!ctx) ensureAudio(); }, {once:true});
+
+/* hits: {i, l, tn, p, r} -> worklet at context time t */
+function hitParams(i, ov = {}){
+  const k = PJ.kit[i];
+  return {i, l:ov.l != null ? ov.l : k.vol, tn:ov.tn != null ? ov.tn : k.tn, p:ov.p != null ? ov.p : k.pan, r:ov.r != null ? ov.r : k.rev, rs:k.rs, ts:k.ts};
+}
+function sendHits(list){ if (!node || !list.length) return; node.port.postMessage({type:'hits', hits:list.map(x => ({...x.h, f:Math.round(x.t * ctx.sampleRate)}))}); }
+function playNow(i, ov){ if (!ctx) return; const hp = hitParams(i, ov); sendHits([{t:ctx.currentTime + 0.003, h:hp}]); midiNote(i, hp.l, 0); flashPad(i); }
+
+/* ---------------- sequencer ---------------- */
+const ecTicks = () => WHOLE / TOMP.EC[PJ.rec.ec];             // Error Correct grid in 96-PPQ ticks (96th note = 4 ticks)
+const patLen = p => p.meas * p.sig[0] * (WHOLE / p.sig[1]);
+const getPat = n => PJ.patterns[n] || (PJ.patterns[n] = {meas:1, sig:[4, 4], ev:[]});
+const seq = {playing:false, rec:false, mode:'pattern', tick:0, nextT:0, plan:[], planI:0, cur:null, vol:7, bpm:120, pass:0, timer:0, extPeriod:0.02, lastClk:0, held:new Set(), ticksLog:[]};
+
+// song -> flat list of {pat, tempo?, vol?}
+function expandSong(n, depth = 0, out = []){
+  const s = PJ.songs[n]; if (!s || depth > 3) return out;
+  const st = s.steps; let i = 0; const stack = [];
+  let guard = 0;
+  while (i < st.length && guard++ < 20000 && out.length < 4000){
+    const x = st[i];
+    if (x.k === 'p') out.push({pat:x.n});
+    else if (x.k === 'tempo') out.push({tempo:x.v});
+    else if (x.k === 'vol') out.push({vol:x.v});
+    else if (x.k === 'sub') expandSong(x.n, depth + 1, out);
+    else if (x.k === 'start') stack.push({at:i, left:null});
+    else if (x.k === 'end'){ const top = stack[stack.length - 1];
+      if (top){ if (top.left == null) top.left = (x.n || 1) - 1; if (top.left > 0){ top.left--; i = top.at + 1; continue; } stack.pop(); } }
+    i++;
+  }
+  return out;
+}
+function buildPlan(){
+  if (seq.mode === 'song'){
+    const s = PJ.songs[PJ.song]; seq.plan = expandSong(PJ.song); seq.bpm = s ? s.tempo : PJ.tempo;
+  } else seq.plan = [{pat:PJ.pat}];
+  seq.planI = 0;
+}
+function nextSegment(){
+  while (seq.planI < seq.plan.length){
+    const x = seq.plan[seq.planI++];
+    if (x.tempo){ seq.bpm = x.tempo; PJ.tempo = x.tempo; $('#hTempo').value = x.tempo; continue; }
+    if (x.vol != null){ seq.vol = x.vol; continue; }
+    return x.pat;
+  }
+  if (seq.mode === 'pattern'){ seq.planI = 0; return seq.plan[0].pat; }
+  if (PJ.songLoop && seq.plan.length){ seq.planI = 0; return nextSegment(); }
+  return null;
+}
+function startPattern(n){
+  const p = getPat(n), len = patLen(p), at = new Map();
+  let ev = p.ev;
+  const imp = seq.mode === 'pattern' ? PJ.rec.improv : 0;
+  if (imp && Math.random() * 100 < imp){        // Improv: a fill over the last half-measure
+    const ml = len / p.meas, from = len - ml / 2, g = Math.max(ecTicks(), WHOLE / 16);
+    ev = ev.filter(e => e.t < from || ![1, 2, 3].includes(e.i));
+    for (let t = from; t < len; t += g) if (Math.random() < 0.6) ev.push({t, i:[1, 2, 3, 2, 3][Math.random() * 5 | 0], l:4 + (Math.random() * 4 | 0)});
+  }
+  for (const e of ev){ if (!at.has(e.t)) at.set(e.t, []); at.get(e.t).push(e); }
+  seq.cur = {n, p, len, at}; seq.tick = 0; seq.pass++;
+  if (UI.tab === 'pattern') renderPanel();
+}
+function tickDur(){ return 60 / (seq.bpm * PPQ); }
+function processTick(t){
+  const c = seq.cur; if (!c) return;
+  const hits = [], human = seq.mode === 'song' && PJ.songs[PJ.song] ? PJ.songs[PJ.song].human : 0;
+  const list = c.at.get(seq.tick);
+  if (list) for (const e of list){
+    if (e._skip === seq.pass) continue;
+    let l = e.l, tn = e.tn != null ? e.tn : PJ.kit[e.i].tn;
+    if (seq.vol < 7) l = Math.round(l * (seq.vol + 1) / 8);
+    if (human && Math.random() * 100 < human){ tn = clamp(tn + (Math.random() < .5 ? -1 : 1), 0, 31); l = clamp(l + (Math.random() < .5 ? -1 : 1), 0, 7); }
+    const hp = hitParams(e.i, {l, tn, p:e.p, r:e.r}); hits.push({t, h:hp}); midiNote(e.i, hp.l, t);
+  }
+  // auto repeat of held pads on the Error Correct grid
+  if (PJ.rec.autoRepeat && seq.held.size && seq.tick % ecTicks() === 0) for (const i of seq.held){ const hp = hitParams(i); hits.push({t, h:hp}); midiNote(i, hp.l, t); if (seq.rec) addNote(i, seq.tick, hp, true); }
+  // metronome
+  const beat = WHOLE / c.p.sig[1];
+  if (PJ.rec.metro && (seq.rec || UI.metroAlways) && seq.tick % beat === 0 && node) node.port.postMessage({type:'click', f:Math.round(t * ctx.sampleRate), acc:seq.tick % (beat * c.p.sig[0]) === 0});
+  // MIDI clock out (24 PPQ = every 4 ticks) and clock-out pulses
+  if (seq.tick % 4 === 0) midiClock(t);
+  sendHits(hits);
+  seq.ticksLog.push({t, tick:seq.tick, n:c.n}); if (seq.ticksLog.length > 400) seq.ticksLog.splice(0, 200);
+  seq.tick++;
+  if (seq.tick >= c.len){ const n = nextSegment(); if (n == null){ seq.cur = null; setTimeout(stop, Math.max(0, (t - ctx.currentTime) * 1000)); return; } startPattern(n); }
+}
+function schedule(){
+  if (!seq.playing || PJ.midi.clockIn) return;
+  const ahead = ctx.currentTime + 0.12;
+  while (seq.nextT < ahead && seq.playing && seq.cur){ processTick(seq.nextT); seq.nextT += tickDur(); }
+}
+async function play(fromSong){
+  await ensureAudio();
+  if (seq.playing) return;
+  seq.mode = fromSong != null ? (fromSong ? 'song' : 'pattern') : (UI.mode === 'song' ? 'song' : 'pattern');
+  seq.bpm = PJ.tempo; seq.vol = 7; buildPlan();
+  const n = nextSegment(); if (n == null){ toast('Empty song'); return; }
+  startPattern(n); seq.playing = true; seq.nextT = ctx.currentTime + 0.06;
+  midiSys(0xFA, seq.nextT);
+  if (!PJ.midi.clockIn){ clearInterval(seq.timer); seq.timer = setInterval(schedule, 20); schedule(); }
+  status(); fpRender();
+}
+function stop(){
+  if (!seq.playing && !seq.rec) { if (node) node.port.postMessage({type:'panic'}); return; }
+  seq.playing = false; seq.rec = false; clearInterval(seq.timer); seq.cur = null;
+  if (node && ctx) node.port.postMessage({type:'flush', f:Math.round((ctx.currentTime + 0.01) * ctx.sampleRate)});
+  midiSys(0xFC, 0); status(); fpRender(); if (UI.tab === 'pattern') renderPanel();
+}
+function nowTick(){
+  // position in the current pattern at the moment we hear it
+  if (!ctx || !seq.ticksLog.length) return 0;
+  const now = ctx.currentTime + (ctx.outputLatency || 0) * 0;
+  const L = seq.ticksLog; let k = L.length - 1; while (k > 0 && L[k].t > now) k--;
+  const e = L[k]; return e.tick + (now - e.t) / tickDur();
+}
+function addNote(i, tick, hp, exact){
+  const c = seq.cur; if (!c) return;
+  let t = tick;
+  if (!exact && PJ.rec.quant){ const g = ecTicks(); t = Math.round(t / g) * g; } else t = Math.round(t);
+  t = ((t % c.len) + c.len) % c.len;
+  const p = c.p;
+  if (!PJ.rec.stack) p.ev = p.ev.filter(e => !(e.t === t && e.i === i));
+  const e = {t, i, l:hp.l}; if (hp.tn !== PJ.kit[i].tn) e.tn = hp.tn; if (hp.p !== PJ.kit[i].pan) e.p = hp.p; if (hp.r !== PJ.kit[i].rev) e.r = hp.r;
+  if (t >= seq.tick || t < seq.tick - 2) e._skip = seq.pass;        // already heard live this pass
+  p.ev.push(e); p.ev.sort((a, b) => a.t - b.t);
+  if (!c.at.has(t)) c.at.set(t, []); c.at.get(t).push(e);
+  save(); if (UI.tab === 'pattern') renderPanel();
+}
+function padHit(i, ov){
+  if (!SND[i] && i < 16){ if (i === 15 || (UI.cartPads && !SND[i])) triggerOut(); }
+  if (UI.reverseArm){ PJ.kit[i].rev = !PJ.kit[i].rev; UI.reverseArm = false; toast((SNDNAME[i] || 'Sound') + (PJ.kit[i].rev ? ' reversed' : ' forward')); save(); fpRender(); }
+  UI.inst = i;
+  if (UI.mode === 'pattern' && UI.row === 3){ const p = getPat(PJ.pat); p.ev = p.ev.filter(e => e.i !== i); if (seq.cur && seq.cur.n === PJ.pat) startPatternKeep(); toast('Erased ' + (SNDNAME[i] || 'instrument')); save(); renderPanel(); }
+  if (UI.mode === 'pattern' && (UI.row === 7 || UI.row === 8) && !seq.playing){ stepEdit(i, UI.row === 7); }
+  const hp = hitParams(i, ov);
+  playNow(i, ov);
+  if (seq.rec && seq.playing && !(UI.mode === 'pattern' && UI.row === 3)) addNote(i, nowTick(), hp);
+  fpRender();
+}
+function startPatternKeep(){ const t = seq.tick; startPattern(seq.cur.n); seq.tick = Math.min(t, seq.cur.len - 1); }
+function stepEdit(i, insert){
+  const p = getPat(PJ.pat), g = ecTicks(), t = (UI.step * g) % patLen(p);
+  if (insert){ if (!p.ev.some(e => e.t === t && e.i === i)) p.ev.push({t, i, l:PJ.kit[i].vol}); p.ev.sort((a, b) => a.t - b.t); }
+  else p.ev = p.ev.filter(e => !(e.t === t && e.i === i));
+  save(); renderPanel();
+}
+function triggerOut(){ midiOutNote(PJ.midi.trigNote || 37, 127, 0); }
+
+/* ---------------- MIDI ---------------- */
+let midi = null;
+const outPort = () => midi && PJ.midi.outId ? midi.outputs.get(PJ.midi.outId) : null;
+function perfTime(t){ if (!ctx || !t) return performance.now(); return performance.now() + (t - ctx.currentTime) * 1000; }
+function midiOutNote(n, v, t){ const o = outPort(); if (!o) return; const ch = (PJ.midi.ch - 1) & 15, ts = perfTime(t); try { o.send([0x90 | ch, n, v], ts); o.send([0x80 | ch, n, 0], ts + 30); } catch(e){} }
+function midiNote(i, l, t){ if (PJ.midi.notesOut) midiOutNote(TOMP.OUT_NOTE[i], Math.min(127, (l + 1) * 16 - 1), t); }
+let clkDiv = 0;
+function midiClock(t){
+  const o = outPort(); if (!o) return;
+  const co = PJ.midi.clockOut;
+  if (co === 24){ try { o.send([0xF8], perfTime(t)); } catch(e){} }
+  else if (co > 0){ const every = 24 / co; clkDiv++; if (clkDiv >= every){ clkDiv -= every; try { o.send([0x99, PJ.midi.pulseNote || 75, 100], perfTime(t)); o.send([0x89, PJ.midi.pulseNote || 75, 0], perfTime(t) + 10); } catch(e){} } }
+}
+function midiSys(b, t){ const o = outPort(); if (!o || PJ.midi.clockOut !== 24) return; try { o.send([b], perfTime(t)); } catch(e){} }
+async function midiEnable(){
+  if (!navigator.requestMIDIAccess){ toast('This browser has no Web MIDI (use Chrome or Edge)'); return; }
+  try { midi = await navigator.requestMIDIAccess({sysex:true}); } catch(e){ try { midi = await navigator.requestMIDIAccess(); } catch(e2){ toast('MIDI was not allowed'); return; } }
+  const hook = () => { midi.inputs.forEach(inp => { inp.onmidimessage = e => { if (PJ.midi.inId === 'all' || PJ.midi.inId === inp.id) onMidi(e.data); }; }); status(); if (UI.tab === 'midi') renderPanel(); };
+  midi.onstatechange = hook; hook(); toast('MIDI on: ' + midi.inputs.size + ' in, ' + midi.outputs.size + ' out');
+}
+let rpn = {}, extClk = {last:0, period:0.02};
+function onMidi(d){
+  const st = d[0];
+  if (st >= 0xF8){ realtime(st); return; }
+  if (st === 0xF0){ const obj = SMF.sysexUnpack(d); if (obj) loadDump(obj); return; }
+  if (st === 0xF2){ const pos = d[1] | d[2] << 7; if (seq.cur){ seq.tick = Math.min(seq.cur.len - 1, (pos * 24) % seq.cur.len); } return; }
+  if (st === 0xF3){ PJ.song = clamp(d[1], 0, 99); fpRender(); return; }
+  if (st >= 0xF0) return;
+  const hi = st & 0xF0, ch = (st & 15) + 1;
+  if (PJ.midi.mode === 3) return;                                         // MIDI off
+  if (PJ.midi.mode === 2 && ch !== PJ.midi.ch) return;                      // channel mode; mode 1 = omni
+  if (PJ.midi.thru){ const o = outPort(); if (o) try { o.send(d); } catch(e){} }
+  if (hi === 0x90 && d[2] > 0){
+    const n = d[1], v = d[2];
+    // firmware 0x2367: level = vel >> 4, +1 below 7
+    let l = (v >> 4) & 7; if (l < 7) l++;
+    if (n in TOMP.NOTE_MAP){ ensureAudio(); padHitMidi(TOMP.NOTE_MAP[n], {l}); return; }
+    if (n === 61){ PJ.kit[UI.inst].rev = !PJ.kit[UI.inst].rev; save(); return; }            // reverse key
+    if (n >= 62 && n <= 64){ PJ.kit[UI.inst].pan = n - 62; save(); renderIfTab('kit'); return; }   // pan L / C / R
+    if (n >= 65 && n <= 96){ ensureAudio(); padHitMidi(UI.inst, {l, tn:n - 65}); return; }     // 32 tunings on 32 keys
+    return;
+  }
+  if (hi === 0xC0){ if (UI.mode === 'song') PJ.song = d[1] % 100; else PJ.pat = d[1] % 100; fpRender(); renderPanel(); return; }
+  if (hi === 0xE0){ const b = d[1] | d[2] << 7; PJ.kit[UI.inst].tn = clamp(Math.round(b / 16383 * 31), 0, 31); save(); renderIfTab('kit'); return; }
+  if (hi === 0xB0){
+    const cc = d[1], v = d[2];
+    if (UI.learn){ PJ.midi.learn[cc] = UI.learn; toast('CC ' + cc + ' → ' + UI.learn); UI.learn = null; save(); renderPanel(); return; }
+    if (PJ.midi.learn[cc]){ setLearn(PJ.midi.learn[cc], v / 127); return; }
+    if (cc === 7){ PJ.engine.master = v / 127; pushParams(); knobDraw(); }
+    else if (cc === 64 && v >= 64) footswitch();
+    else if (cc === 120 || cc === 123){ if (node) node.port.postMessage({type:'panic'}); }
+  }
+}
+function padHitMidi(i, ov){ const keep = UI.reverseArm; UI.reverseArm = false; padHit(i, ov); UI.reverseArm = keep; }
+function realtime(b){
+  const ext = PJ.midi.clockIn;
+  if (b === 0xFA){ if (ext){ stop(); extStart(true); } return; }
+  if (b === 0xFB){ if (ext) extStart(false); return; }
+  if (b === 0xFC){ if (ext) stop(); return; }
+  if (b === 0xF8 && ext && seq.playing && ctx){
+    const now = ctx.currentTime; if (extClk.last) extClk.period = extClk.period * 0.8 + Math.min(0.2, now - extClk.last) * 0.2; extClk.last = now;
+    const per = PPQ / ext, dt = extClk.period / per;
+    seq.bpm = 60 / (extClk.period * ext);
+    for (let k = 0; k < per && seq.cur; k++) processTick(now + 0.02 + k * dt);
+  }
+}
+async function extStart(reset){
+  await ensureAudio(); seq.mode = UI.mode === 'song' ? 'song' : 'pattern'; seq.vol = 7;
+  if (reset || !seq.cur){ buildPlan(); const n = nextSegment(); if (n == null) return; startPattern(n); }
+  seq.playing = true; extClk.last = 0; status(); fpRender();
+}
+function footswitch(){
+  switch (PJ.foot){
+    case 0: seq.playing ? stop() : play(); break;
+    case 1: PJ.pat = (PJ.pat + 1) % 100; break;
+    case 2: UI.cartPads = !UI.cartPads; break;
+    case 3: PJ.song = (PJ.song + 1) % 100; break;
+    case 4: setTempo(PJ.tempo + 1); break;
+    case 5: setTempo(PJ.tempo - 1); break;
+  }
+  fpRender();
+}
+// MIDI learn registry
+const LEARN = {
+  'Master volume': v => { PJ.engine.master = v; pushParams(); knobDraw(); },
+  'Tempo': v => setTempo(Math.round(40 + v * 200)),
+  'REV7 level': v => { PJ.fx.rev.level = v; pushParams(); },
+  'REV7 time': v => { PJ.fx.rev.rt = 0.3 + v * 9.7; pushParams(); },
+  'TC 2290 level': v => { PJ.fx.tc.level = v; pushParams(); },
+  'TC 2290 feedback': v => { PJ.fx.tc.fb = v * 0.95; pushParams(); },
+  'TC 2290 duck': v => { PJ.fx.tc.duck = v; pushParams(); },
+  'Output filter': v => { PJ.engine.outFc = Math.round(3000 + v * 15000); pushParams(); }
+};
+for (let i = 0; i < 8; i++){
+  LEARN[INST_NAMES[i] + ' tune'] = v => { PJ.kit[i].tn = Math.round(v * 31); save(); };
+  LEARN[INST_NAMES[i] + ' volume'] = v => { PJ.kit[i].vol = Math.round(v * 7); save(); };
+  LEARN[INST_NAMES[i] + ' REV7 send'] = v => { PJ.kit[i].rs = v; pushParams(); };
+  LEARN[INST_NAMES[i] + ' TC send'] = v => { PJ.kit[i].ts = v; pushParams(); };
+}
+function setLearn(k, v){ if (LEARN[k]) LEARN[k](v); clearTimeout(setLearn.t); setLearn.t = setTimeout(() => renderPanel(), 120); }
+
+/* ---------------- faceplate ---------------- */
+const UI = {mode:'pattern', row:0, buf:'', inst:0, cartPads:false, reverseArm:false, tab:'pattern', step:0, learn:null, dispOverride:null, res:16, lvl:7, songStep:0, metroAlways:false};
+const ROWS = {
+  pattern:['Pattern Number', 'Metronome', 'Error Correct', 'Erase Instrument', 'Improv', 'Stack', 'Reframe', 'Insert', 'Delete', 'Number of Measures', 'Time Signature', 'Copy/Append to', 'Erase Pattern'],
+  song:['Song Number', 'Pattern Number', 'Sub Song Number', 'Start Repeat', 'End Repeat/Number', 'Tempo Change', 'Volume Change', 'Step Number', 'Delete', 'Initial Tempo', 'Human Factor', 'Copy/Append to', 'Erase Song'],
+  control:['Instrument Tuning', 'Instrument Volume', 'Instrument Pan', 'Auto Repeat', 'Memory Status', 'Programmable Footswitch', 'Tape Load/Save', 'External Clock In', 'Clock Out', 'MIDI Channel Select', 'MIDI Mode', 'Data Dump', 'Options (cartridge)']};
+const EXEC = {pattern:[3, 11, 12], song:[3, 8, 11, 12], control:[6, 11]};
+const CLK_IN = [0, 24, 48, 96], CLK_OUT = [0, 0.5, 1, 1.5, 2, 3, 4, 6, 8, 12, 24];
+// 7-segment codes from the firmware font at 0x3320 (gfedcba): 0-9, blank, n, o, P, -, F, i, L, r, C, ...
+const SEG = {'0':0x3f, '1':0x06, '2':0x5b, '3':0x4f, '4':0x66, '5':0x6d, '6':0x7d, '7':0x07, '8':0x7f, '9':0x6f, ' ':0, 'n':0x54, 'o':0x5c, 'P':0x73, '-':0x40, 'F':0x71, 'i':0x04, 'L':0x38, 'r':0x50, 'C':0x39, 'U':0x3e, 'E':0x79, 'd':0x5e, 'y':0x6e, 'H':0x76, 'A':0x77, 'S':0x6d, 't':0x78, 'c':0x58, 'b':0x7c};
+function rowValue(){
+  const m = UI.mode, r = UI.row, p = getPat(PJ.pat);
+  if (m === 'pattern') return [PJ.pat, PJ.rec.metro ? 1 : 0, TOMP.EC[PJ.rec.ec], 'E ', PJ.rec.improv, PJ.rec.stack ? 1 : 0, (UI.reframe || 0), UI.step + 1, UI.step + 1, p.meas, p.sig[0], UI.target != null ? UI.target : '--', 'E '][r];
+  if (m === 'song'){ const s = PJ.songs[PJ.song], st = s && s.steps[UI.songStep];
+    return [PJ.song, st && st.k === 'p' ? st.n : '--', st && st.k === 'sub' ? st.n : '--', 'E ', st && st.k === 'end' ? st.n : '--', st && st.k === 'tempo' ? st.v : '--', st && st.k === 'vol' ? st.v : '--', UI.songStep + 1, 'E ', s ? s.tempo : PJ.tempo, s ? s.human : 0, UI.target != null ? UI.target : '--', 'E '][r]; }
+  const k = PJ.kit[UI.inst];
+  return [k.tn, k.vol, ['L ', 'C ', 'r '][k.pan], PJ.rec.autoRepeat ? 1 : 0, Math.min(99, Math.round(memUsed() / 2300 * 100)), PJ.foot, 'tP', PJ.midi.clockIn, PJ.midi.clockOut === 0.5 ? '.5' : PJ.midi.clockOut === 1.5 ? '1.' : PJ.midi.clockOut, PJ.midi.ch, PJ.midi.mode, 'd ', PJ.cart][r];
+}
+function memUsed(){ return PJ.patterns.reduce((a, p) => a + (p ? p.ev.length : 0), 0) + PJ.songs.reduce((a, s) => a + (s ? s.steps.length : 0), 0); }
+function dispText(){
+  if (UI.dispOverride) return UI.dispOverride;
+  if (UI.buf) return UI.buf.length === 1 ? ' ' + UI.buf : UI.buf.slice(-2);
+  let v = rowValue(); if (typeof v === 'number'){ const big = v >= 100; v = String(v % 100).padStart(2, '0'); return big ? v + '.' : v; }
+  return String(v).padEnd(2, ' ').slice(0, 3);
+}
+function segSvg(ch, dp){
+  const c = SEG[ch] != null ? SEG[ch] : 0, on = b => c >> b & 1 ? '#ff2a14' : 'rgba(110,8,0,.28)';
+  // a, b, c, d, e, f, g segments (bold, slightly slanted like the TOM LEDs)
+  const P = ['M5,2 h11 l-2.5,3 h-6z', 'M17,3 l-1,11 l-2.6,-1.6 l.8,-7z', 'M15.8,16 l-1,11 l-2.8,-3 l.7,-6.4z', 'M3,28 h11 l-2.5,-3 h-6z', 'M3.2,16 l-1,11 l2.8,-3 l.7,-6.4z', 'M4.4,3 l-1,11 l2.6,-1.6 l.8,-7z', 'M4.6,15 l2.2,-1.6 h7 l1.8,1.6 l-2.2,1.6 h-7z'];
+  return `<svg viewBox="0 0 22 31" preserveAspectRatio="none"><rect width="22" height="31" fill="#1a0201"/>${P.map((d, b) => `<path d="${d}" fill="${on(b)}"/>`).join('')}<circle cx="19.6" cy="28.4" r="1.5" fill="${dp ? '#ff2a14' : 'rgba(110,8,0,.28)'}"/></svg>`;
+}
+const FP = {
+  pattern:[175, 66, 18, 16], song:[261, 66, 18, 16], control:[345, 69, 18, 16], up:[83, 144, 18, 17], down:[83, 172, 18, 17],
+  reverse:[123, 235, 17, 16], cart:[172, 235, 17, 16], start:[79, 262, 26, 26], tup:[518, 147, 16, 15], tdown:[518, 173, 16, 15]};
+const LEDS = {pattern:[175, 52], song:[261, 52], control:[345, 54], cart:[188, 235], rec:[80, 235], exec:[435, 195]};
+const ROWY = [91, 100, 109, 118, 127, 136, 146, 155, 164, 174, 183, 193, 202];
+const PADX = [227, 268, 312, 353, 395, 438, 480, 523];
+const KEYS = [['1', 405, 91], ['2', 434, 91], ['3', 462, 91], ['4', 405, 118], ['5', 434, 118], ['6', 462, 118], ['7', 405, 146], ['8', 434, 146], ['9', 462, 146], ['<', 405, 173], ['0', 434, 173], ['>', 462, 173]];
+const pct = (x, y) => `left:${x / 6}%;top:${y / 3.31}%`;
+function buildFP(){
+  const fp = $('#fp');
+  const hs = (name, [x, y, w, hgt], fn, cls = '') => { const e = h('div', {className:'hs ' + cls, title:name, style:`${pct(x, y)};width:${w / 6}%;height:${hgt / 3.31}%`});
+    let rep = 0;
+    e.addEventListener('pointerdown', ev => { ev.preventDefault(); e.classList.add('dn'); ensureAudio(); fn(ev, true); if (/tempo/i.test(name)){ rep = setTimeout(function r(){ fn(ev, true); rep = setTimeout(r, 70); }, 400); } });
+    const up = ev => { e.classList.remove('dn'); clearTimeout(rep); fn(ev, false); };
+    e.addEventListener('pointerup', up); e.addEventListener('pointerleave', () => { e.classList.remove('dn'); clearTimeout(rep); });
+    fp.append(e); return e; };
+  hs('Pattern', FP.pattern, (e, d) => d && setMode('pattern'));
+  hs('Song', FP.song, (e, d) => d && setMode('song'));
+  hs('Control', FP.control, (e, d) => d && setMode('control'));
+  hs('Function select up', FP.up, (e, d) => d && moveRow(-1));
+  hs('Function select down', FP.down, (e, d) => d && moveRow(1));
+  hs('Reverse', FP.reverse, (e, d) => { if (d){ UI.reverseArm = !UI.reverseArm; toast(UI.reverseArm ? 'Reverse: press a pad' : 'Reverse off'); } });
+  hs('Cartridge', FP.cart, (e, d) => { if (d){ UI.cartPads = !UI.cartPads; fpRender(); toast(UI.cartPads ? 'Pads: cartridge (' + (ROM.carts[PJ.cart] || {}).name + ')' : 'Pads: internal'); } });
+  hs('Start/Stop', FP.start, (e, d) => d && startStop(), 'pad');
+  hs('Tempo up', FP.tup, (e, d) => d && setTempo(PJ.tempo + 1, true));
+  hs('Tempo down', FP.tdown, (e, d) => d && setTempo(PJ.tempo - 1, true));
+  PADX.forEach((x, k) => { const el = hs('Pad ' + (k + 1), [x, 262, 26, 26], (e, d) => { const i = (UI.cartPads ? 8 : 0) + k; if (d){ padHit(i); if (PJ.rec.autoRepeat) seq.held.add(i); } else seq.held.delete(i); }, 'pad'); el.dataset.pad = k; });
+  KEYS.forEach(([k, x, y]) => hs('Key ' + k, [x, y, 17, 15], (e, d) => d && key(k)));
+  for (const [k, [x, y]] of Object.entries(LEDS)) fp.append(h('i', {className:'led', id:'led-' + k, style:pct(x, y)}));
+  ROWY.forEach((y, r) => fp.append(h('i', {className:'led', id:'row-' + r, style:pct(126, y)})));
+  // knob
+  const kn = $('#knob'); let sy = 0, sv = 0;
+  kn.addEventListener('pointerdown', e => { kn.setPointerCapture(e.pointerId); sy = e.clientY; sv = PJ.engine.master; });
+  kn.addEventListener('pointermove', e => { if (!kn.hasPointerCapture(e.pointerId)) return; PJ.engine.master = clamp(sv + (sy - e.clientY) / 150, 0, 1); knobDraw(); pushParams(); });
+  kn.addEventListener('wheel', e => { e.preventDefault(); PJ.engine.master = clamp(PJ.engine.master - Math.sign(e.deltaY) * 0.03, 0, 1); knobDraw(); pushParams(); }, {passive:false});
+  knobDraw();
+  // big touch pads for phones
+  const bp = $('#bigpads');
+  for (let k = 0; k < 8; k++){ const bt = h('button', {}, ''); bt.dataset.big = k;
+    bt.addEventListener('pointerdown', e => { e.preventDefault(); ensureAudio(); const i = (UI.cartPads ? 8 : 0) + k; padHit(i); if (PJ.rec.autoRepeat) seq.held.add(i); bt.classList.add('hit'); });
+    const up = () => { seq.held.delete((UI.cartPads ? 8 : 0) + k); bt.classList.remove('hit'); }; bt.addEventListener('pointerup', up); bt.addEventListener('pointerleave', up);
+    bp.append(bt); }
+}
+function knobDraw(){ $('#knobI').style.transform = `rotate(${180 + (-135 + PJ.engine.master * 270)}deg)`; }
+function setMode(m){ UI.mode = m; UI.row = 0; UI.buf = ''; UI.target = null; fpRender(); }
+function moveRow(d){ UI.row = (UI.row + d + 13) % 13; UI.buf = ''; UI.target = null; fpRender(); }
+function setTempo(v, show){ PJ.tempo = clamp(Math.round(v), 40, 240); seq.bpm = PJ.tempo; $('#hTempo').value = PJ.tempo; pushParams();
+  if (show){ UI.dispOverride = String(PJ.tempo % 100).padStart(2, '0') + (PJ.tempo >= 100 ? '.' : ''); clearTimeout(setTempo.t); setTempo.t = setTimeout(() => { UI.dispOverride = null; fpRender(); }, 1200); }
+  fpRender(); }
+function startStop(){
+  if (seq.playing){ stop(); return; }
+  if (UI.mode === 'pattern' && UI.row >= 1 && UI.row <= 6){ seq.rec = true; }
+  play(UI.mode === 'song');
+}
+function key(k){
+  const m = UI.mode, r = UI.row, isExec = EXEC[m].includes(r);
+  if (k === '<' || k === '>'){ nudge(k === '>' ? 1 : -1); fpRender(); return; }
+  if (isExec && k === '0' && (UI.buf.length === 0 || UI.buf.length >= 2 || r !== 11)){ execute(); return; }
+  if (isExec && r !== 11) return;
+  UI.buf += k; if (UI.buf.length > digits()) UI.buf = k;
+  const v = +UI.buf, n = digits();
+  const done = UI.buf.length >= n || (n === 3 && UI.buf.length === 2 && v > 24);
+  if (r === 11 && isExec){ UI.target = clamp(v, 0, 99); if (UI.buf.length >= 2) UI.buf = ''; fpRender(); return; }
+  if (done){ setValue(v); UI.buf = ''; }
+  fpRender();
+}
+// digits a row takes: tempo rows take 3, rows with a single-digit range take 1, the rest 2
+function digits(){
+  const m = UI.mode, r = UI.row;
+  if (m === 'song' && (r === 9 || r === 5)) return 3;
+  if (m === 'pattern' && (r === 1 || r === 5)) return 1;
+  if (m === 'song' && r === 6) return 1;
+  if (m === 'control' && [1, 2, 3, 5, 10].includes(r)) return 1;
+  return 2;
+}
+function setValue(v){
+  const m = UI.mode, r = UI.row, p = getPat(PJ.pat);
+  if (m === 'pattern'){
+    if (r === 0){ PJ.pat = clamp(v, 0, 99); if (seq.playing && seq.mode === 'pattern'){ seq.plan = [{pat:PJ.pat}]; seq.planI = 1; } }
+    else if (r === 1) PJ.rec.metro = !!v; else if (r === 2){ const k = TOMP.EC.indexOf(v); if (k >= 0) PJ.rec.ec = k; }
+    else if (r === 4) PJ.rec.improv = clamp(v, 0, 99); else if (r === 5) PJ.rec.stack = !!v;
+    else if (r === 7 || r === 8) UI.step = Math.max(0, v - 1);
+    else if (r === 9) resizePattern(p, clamp(v, 1, 99), p.sig);
+    else if (r === 10) resizePattern(p, p.meas, [clamp(v, 1, 16), p.sig[1]]);
+  } else if (m === 'song'){
+    const s = PJ.songs[PJ.song] || (PJ.songs[PJ.song] = {tempo:PJ.tempo, human:0, steps:[]});
+    const put = st => { if (UI.songStep >= s.steps.length){ s.steps.push(st); UI.songStep = s.steps.length - 1; } else s.steps[UI.songStep] = st; };
+    if (r === 0) PJ.song = clamp(v, 0, 99);
+    else if (r === 1) put({k:'p', n:clamp(v, 0, 99)}); else if (r === 2) put({k:'sub', n:clamp(v, 0, 99)});
+    else if (r === 4) put({k:'end', n:clamp(v, 0, 99)}); else if (r === 5) put({k:'tempo', v:clamp(v, 40, 240)});
+    else if (r === 6) put({k:'vol', v:clamp(v, 0, 7)}); else if (r === 7) UI.songStep = clamp(v - 1, 0, s.steps.length);
+    else if (r === 9) s.tempo = clamp(v, 40, 240); else if (r === 10) s.human = clamp(v, 0, 99);
+  } else {
+    const k = PJ.kit[UI.inst];
+    if (r === 0) k.tn = clamp(v, 0, 31); else if (r === 1) k.vol = clamp(v, 0, 7); else if (r === 2) k.pan = clamp(v, 0, 2);
+    else if (r === 3) PJ.rec.autoRepeat = !!v; else if (r === 5) PJ.foot = clamp(v, 0, 5);
+    else if (r === 7){ if (CLK_IN.includes(v)) PJ.midi.clockIn = v; } else if (r === 8){ if (CLK_OUT.includes(v)) PJ.midi.clockOut = v; }
+    else if (r === 9) PJ.midi.ch = clamp(v, 1, 16); else if (r === 10) PJ.midi.mode = clamp(v, 1, 3);
+    else if (r === 12 && ROM.carts[v]){ PJ.cart = v; assignSounds(); }
+    if (r <= 2) playNow(UI.inst);
+  }
+  save(); pushParams(); renderPanel();
+}
+function nudge(d){
+  const m = UI.mode, r = UI.row;
+  if (m === 'pattern'){
+    if (r === 2){ PJ.rec.ec = clamp(PJ.rec.ec + d, 0, TOMP.EC.length - 1); }
+    else if (r === 6){ reframe(getPat(PJ.pat), d * ecTicks()); UI.reframe = (UI.reframe || 0) + d; }
+    else if (r === 7 || r === 8){ const n = patLen(getPat(PJ.pat)) / ecTicks(); UI.step = (UI.step + d + n) % n; }
+    else if (r === 10){ const p = getPat(PJ.pat); resizePattern(p, p.meas, [p.sig[0], p.sig[1] === 4 ? 8 : p.sig[1] === 8 ? 16 : 4]); toast('Time signature ' + p.sig.join('/')); }
+    else if (r === 11) UI.target = clamp((UI.target == null ? PJ.pat : UI.target) + d, 0, 99);
+    else { const v = rowValue(); if (typeof v === 'number') setValue(v + d); return; }
+  } else if (m === 'song'){
+    if (r === 7){ const s = PJ.songs[PJ.song]; UI.songStep = clamp(UI.songStep + d, 0, s ? s.steps.length : 0); }
+    else if (r === 11) UI.target = clamp((UI.target == null ? PJ.song : UI.target) + d, 0, 99);
+    else { const v = rowValue(); setValue((typeof v === 'number' ? v : 0) + d); return; }
+  } else {
+    if (r === 7){ PJ.midi.clockIn = CLK_IN[(CLK_IN.indexOf(PJ.midi.clockIn) + d + 4) % 4]; }
+    else if (r === 8){ const k = CLK_OUT.indexOf(PJ.midi.clockOut); PJ.midi.clockOut = CLK_OUT[clamp(k + d, 0, CLK_OUT.length - 1)]; }
+    else if (r === 12){ if (ROM.carts.length){ PJ.cart = (PJ.cart + d + ROM.carts.length) % ROM.carts.length; assignSounds(); toast('Cartridge: ' + ROM.carts[PJ.cart].name); } }
+    else { const v = PJ.kit[UI.inst], cur = [v.tn, v.vol, v.pan][r]; if (r <= 2){ setValue(cur + d); return; } const rv = rowValue(); if (typeof rv === 'number') setValue(rv + d); return; }
+  }
+  save(); renderPanel();
+}
+function execute(){
+  const m = UI.mode, r = UI.row;
+  if (m === 'pattern'){
+    if (r === 3) toast('Erase Instrument: press the pad to erase');
+    if (r === 11){ const t = UI.target; if (t == null || t === PJ.pat){ toast('Enter a target pattern number first'); return; } copyAppendPattern(PJ.pat, t); }
+    if (r === 12){ PJ.patterns[PJ.pat] = {meas:1, sig:[4, 4], ev:[]}; toast('Pattern ' + PJ.pat + ' erased'); }
+  } else if (m === 'song'){
+    const s = PJ.songs[PJ.song] || (PJ.songs[PJ.song] = {tempo:PJ.tempo, human:0, steps:[]});
+    if (r === 3){ s.steps.splice(UI.songStep, 0, {k:'start'}); toast('Start repeat inserted'); }
+    if (r === 8){ s.steps.splice(UI.songStep, 1); toast('Step deleted'); }
+    if (r === 11){ const t = UI.target; if (t == null || t === PJ.song){ toast('Enter a target song first'); return; } const src = JSON.parse(JSON.stringify(s)); if (PJ.songs[t]){ PJ.songs[t].steps.push(...src.steps); toast('Appended to song ' + t); } else { PJ.songs[t] = src; toast('Copied to song ' + t); } }
+    if (r === 12){ PJ.songs[PJ.song] = null; UI.songStep = 0; toast('Song ' + PJ.song + ' erased'); }
+  } else {
+    if (r === 6) saveProjectFile();
+    if (r === 11) sendDump();
+  }
+  UI.buf = ''; UI.target = null; save(); fpRender(); renderPanel();
+}
+function copyAppendPattern(a, b){
+  const src = getPat(a), dst = PJ.patterns[b];
+  if (!dst || !dst.ev.length){ PJ.patterns[b] = JSON.parse(JSON.stringify(src)); toast('Copied to pattern ' + b); return; }
+  if (dst.sig[0] !== src.sig[0] || dst.sig[1] !== src.sig[1]){ toast('Time signatures differ'); return; }
+  const off = patLen(dst), m = clamp(dst.meas + src.meas, 1, 99); dst.ev.push(...src.ev.map(e => ({...e, t:e.t + off}))); dst.meas = m; dst.ev = dst.ev.filter(e => e.t < patLen(dst));
+  toast('Appended to pattern ' + b);
+}
+function resizePattern(p, meas, sig){ p.meas = meas; p.sig = sig; const L = patLen(p); p.ev = p.ev.filter(e => e.t < L); }
+function reframe(p, d){ const L = patLen(p); p.ev.forEach(e => e.t = ((e.t + d) % L + L) % L); p.ev.sort((a, b) => a.t - b.t); }
+let padFlash = new Array(8).fill(0);
+function flashPad(i){ const k = i & 7; if (!!(i & 8) !== UI.cartPads) return; const el = document.querySelector(`#fp [data-pad="${k}"]`); if (!el) return; el.classList.add('hit'); clearTimeout(padFlash[k]); padFlash[k] = setTimeout(() => el.classList.remove('hit'), 90); }
+function fpRender(){
+  const L = (id, on) => { const e = document.getElementById(id); if (e) e.classList.toggle('on', !!on); };
+  L('led-pattern', UI.mode === 'pattern'); L('led-song', UI.mode === 'song'); L('led-control', UI.mode === 'control');
+  L('led-cart', UI.cartPads); L('led-rec', seq.rec || (seq.playing && Math.floor((seq.tick || 0) / PPQ) % 2 === 0)); L('led-exec', EXEC[UI.mode].includes(UI.row));
+  for (let r = 0; r < 13; r++) L('row-' + r, r === UI.row);
+  const t = dispText(); const chars = []; for (const c of t){ if (c === '.' && chars.length) chars[chars.length - 1].dp = true; else chars.push({c, dp:false}); }
+  while (chars.length < 2) chars.unshift({c:' ', dp:false});
+  $('#disp').innerHTML = chars.slice(-2).map(x => segSvg(x.c, x.dp)).join('');
+  const inst = SNDNAME[UI.inst] || INST_NAMES[UI.inst] || ('Sound ' + (UI.inst + 1));
+  document.querySelectorAll('#bigpads button').forEach((b, k) => { const i = (UI.cartPads ? 8 : 0) + k; b.textContent = SNDNAME[i] || INST_NAMES[i] || (UI.cartPads && k === 7 ? 'Trigger Out' : '—'); });
+  $('#fpinfo').innerHTML = `<span><b>${UI.mode.toUpperCase()}</b> · ${ROWS[UI.mode][UI.row]}</span><span>Pattern <b>${PJ.pat}</b></span><span>Song <b>${PJ.song}</b></span><span>Instrument <b>${inst}</b></span><span>Pads <b>${UI.cartPads ? 'Cartridge' : 'Internal'}</b></span>` + (UI.reverseArm ? '<span><b>REVERSE armed</b></span>' : '');
+  $('#bPlay').classList.toggle('on', seq.playing); $('#bPlay').textContent = seq.playing ? '■ Stop' : '▶ Play'; $('#bRec').classList.toggle('on', seq.rec);
+}
+function status(){ $('#stat').textContent = (ctx ? (ctx.sampleRate / 1000).toFixed(1) + ' kHz' : 'audio off') + ' · ' + (midi ? 'MIDI ' + midi.inputs.size + '/' + midi.outputs.size : 'MIDI off') + (PJ.midi.clockIn ? ' · ext clock' : ''); }
+setInterval(() => { if (seq.playing){ fpRender(); if (UI.tab === 'pattern') drawPlayhead(); } }, 60);
+
+/* ---------------- keyboard ---------------- */
+document.addEventListener('keydown', e => {
+  if (e.target.matches('input,select,textarea') || e.repeat && !/Arrow/.test(e.key)) return;
+  const pads = 'asdfghjk'.indexOf(e.key.toLowerCase());
+  if (pads >= 0){ ensureAudio(); padHit((UI.cartPads ? 8 : 0) + pads); return; }
+  if (e.key === ' '){ e.preventDefault(); ensureAudio(); startStop(); }
+  else if (/^[0-9]$/.test(e.key)) key(e.key);
+  else if (e.key === 'ArrowLeft') key('<'); else if (e.key === 'ArrowRight') key('>');
+  else if (e.key === 'ArrowUp'){ e.preventDefault(); moveRow(-1); } else if (e.key === 'ArrowDown'){ e.preventDefault(); moveRow(1); }
+  else if (e.key === 'r'){ seq.rec = !seq.rec; fpRender(); }
+});
+
+/* ---------------- file I/O ---------------- */
+function download(name, data, type){ const a = h('a', {href:URL.createObjectURL(new Blob([data], {type})), download:name}); document.body.append(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 2000); }
+function exportable(){ const o = JSON.parse(JSON.stringify(PJ)); for (const p of o.patterns) if (p) p.ev.forEach(e => delete e._skip); return o; }
+function saveProjectFile(){ download('tom-project.json', JSON.stringify(exportable()), 'application/json'); toast('Project saved'); }
+function loadDump(obj){
+  if (obj.patterns && obj.songs){ const f = freshProject(); PJ = Object.assign(f, obj); for (const k of ['rec', 'fx', 'engine', 'midi']) PJ[k] = Object.assign({}, f[k], obj[k]); save(); pushParams(); assignSounds(); render(); toast('Data loaded'); }
+}
+function sendDump(){
+  const syx = SMF.sysexPack({...exportable(), midi:undefined});
+  const o = outPort(); if (o){ try { o.send(syx); toast('Data dump sent (' + syx.length + ' bytes)'); } catch(e){ toast('Dump failed: ' + e.message); } }
+  else { download('tom-dump.syx', syx, 'application/octet-stream'); toast('No MIDI out: saved tom-dump.syx'); }
+}
+$('#fProj').onchange = async e => { const f = e.target.files[0]; e.target.value = ''; if (!f) return; const b = new Uint8Array(await f.arrayBuffer());
+  if (b[0] === 0xF0){ const o = SMF.sysexUnpack(b); if (o) loadDump(o); else toast('Not a TOM web dump'); } else { try { loadDump(JSON.parse(new TextDecoder().decode(b))); } catch(err){ toast('Bad project file'); } } };
+
+// timeline: pattern (loops) or song -> {hits:[{tick, t, i, l, tn, p, r}], tempos:[{tick, bpm}], sigs, len, secs}
+function timeline(scope, loops){
+  let plan; if (scope === 'song') plan = expandSong(PJ.song); else plan = Array.from({length:loops}, () => ({pat:PJ.pat}));
+  let bpm = scope === 'song' && PJ.songs[PJ.song] ? PJ.songs[PJ.song].tempo : PJ.tempo, vol = 7, tick = 0, sec = 0;
+  const hits = [], tempos = [{tick:0, bpm}], sigs = []; let lastSig = '';
+  for (const x of plan){
+    if (x.tempo){ bpm = x.tempo; tempos.push({tick, bpm}); continue; }
+    if (x.vol != null){ vol = x.vol; continue; }
+    const p = getPat(x.pat), L = patLen(p), sg = p.sig.join('/');
+    if (sg !== lastSig){ sigs.push({tick, n:p.sig[0], d:p.sig[1]}); lastSig = sg; }
+    const dt = 60 / (bpm * PPQ);
+    for (const e of p.ev){ let l = e.l; if (vol < 7) l = Math.round(l * (vol + 1) / 8); hits.push({tick:tick + e.t, t:sec + e.t * dt, ...hitParams(e.i, {l, tn:e.tn, p:e.p, r:e.r})}); }
+    tick += L; sec += L * dt;
+  }
+  return {hits, tempos, sigs, len:tick, secs:sec};
+}
+function exportMidi(scope, loops, ppq, format, perInst){
+  const tl = timeline(scope, loops), k = ppq / PPQ, tracks = [];
+  const mk = (name, filter) => ({name, ch:9, notes:tl.hits.filter(filter).map(x => ({t:Math.round(x.tick * k), d:Math.max(1, Math.round(ppq / 8)), n:TOMP.OUT_NOTE[x.i], v:Math.min(127, (x.l + 1) * 16 - 1)}))});
+  if (perInst && format === 1){ for (let i = 0; i < 16; i++){ const tr = mk(SNDNAME[i] || INST_NAMES[i] || 'Sound ' + (i + 1), x => x.i === i); if (tr.notes.length) tracks.push(tr); } }
+  else tracks.push(mk('TOM drums', () => true));
+  const bytes = SMF.write({ppq, format, title:'TOM ' + (scope === 'song' ? 'song ' + PJ.song : 'pattern ' + PJ.pat), tempos:tl.tempos.map(x => ({t:Math.round(x.tick * k), bpm:x.bpm})), sigs:tl.sigs.map(x => ({t:Math.round(x.tick * k), n:x.n, d:x.d})), tracks});
+  download(`tom-${scope}-${scope === 'song' ? PJ.song : PJ.pat}-${ppq}ppq.mid`, bytes, 'audio/midi'); toast('MIDI file saved (' + ppq + ' PPQ, format ' + format + ')');
+}
+function importMidi(buf, opts){
+  const m = SMF.read(buf), k = PPQ / m.ppq, notes = [];
+  for (const tr of m.tracks) for (const n of tr.notes){
+    let i = TOMP.NOTE_MAP[n.n];
+    if (i == null && opts.chromatic){ i = n.n % 8; }
+    if (i == null) continue;
+    let l = (n.v >> 4) & 7; if (l < 7) l++;
+    notes.push({t:n.t * k, i, l});
+  }
+  if (!notes.length){ toast('No drum notes found (GM drum notes 35-60 map to the TOM voices)'); return; }
+  const sig = m.sigs[0] ? [m.sigs[0].n, m.sigs[0].d] : [4, 4], ml = sig[0] * WHOLE / sig[1];
+  const g = opts.quant ? ecTicks() : 1;
+  notes.forEach(n => n.t = Math.round(n.t / g) * g);
+  const total = Math.max(1, Math.ceil((Math.max(...notes.map(n => n.t)) + 1) / ml));
+  if (m.tempos[0]) setTempo(m.tempos[0].bpm);
+  if (opts.asSong && total > opts.chunk){
+    const chunk = opts.chunk, need = Math.ceil(total / chunk), free = [];
+    for (let p = PJ.pat; p < 100 && free.length < need; p++) if (!PJ.patterns[p] || !PJ.patterns[p].ev.length) free.push(p);
+    if (free.length < need){ toast('Not enough empty patterns from ' + PJ.pat); return; }
+    let si = PJ.songs.findIndex(s => !s); if (si < 0) si = PJ.song;
+    const steps = [];
+    free.forEach((pn, c) => { const from = c * chunk * ml, to = from + chunk * ml; PJ.patterns[pn] = {meas:Math.min(chunk, total - c * chunk), sig, ev:notes.filter(n => n.t >= from && n.t < to).map(n => ({...n, t:n.t - from}))}; steps.push({k:'p', n:pn}); });
+    PJ.songs[si] = {tempo:PJ.tempo, human:0, steps}; PJ.song = si;
+    toast(`Imported ${notes.length} notes into patterns ${free[0]}-${free[free.length - 1]} and song ${si}`);
+  } else {
+    const meas = Math.min(99, total);
+    PJ.patterns[PJ.pat] = {meas, sig, ev:notes.filter(n => n.t < meas * ml).sort((a, b) => a.t - b.t)};
+    toast(`Imported ${notes.length} notes into pattern ${PJ.pat} (${meas} measures)`);
+  }
+  save(); render();
+}
+async function renderWav(scope, loops, rate, bits, tail){
+  const tl = timeline(scope, loops); if (!tl.hits.length){ toast('Nothing to render'); return; }
+  const frames = Math.ceil((tl.secs + tail) * rate);
+  toast('Rendering…', 4000);
+  const oc = new OfflineAudioContext(2, frames, rate);
+  await oc.audioWorklet.addModule('worklet.js');
+  const em = engineMsg();
+  const nd = new AudioWorkletNode(oc, 'tom-engine', {numberOfInputs:0, outputChannelCount:[2], processorOptions:{sounds:SND.map(s => s || new Uint8Array(0)), params:em, events:tl.hits.map(x => ({f:Math.round(x.t * rate), i:x.i, l:x.l, tn:x.tn, p:x.p, r:x.r, rs:x.rs, ts:x.ts}))}});
+  nd.connect(oc.destination);
+  const buf = await oc.startRendering();
+  download(`tom-${scope}-${rate}-${bits}.wav`, wav(buf, bits), 'audio/wav'); toast('WAV saved (' + rate + ' Hz, ' + bits + (bits === 32 ? '-bit float' : '-bit') + ')');
+}
+function wav(buf, bits){
+  const ch = buf.numberOfChannels, n = buf.length, bps = bits / 8, fl = bits === 32, data = new ArrayBuffer(44 + n * ch * bps), v = new DataView(data);
+  const w = (o, s) => [...s].forEach((c, i) => v.setUint8(o + i, c.charCodeAt(0)));
+  w(0, 'RIFF'); v.setUint32(4, 36 + n * ch * bps, true); w(8, 'WAVE'); w(12, 'fmt '); v.setUint32(16, 16, true); v.setUint16(20, fl ? 3 : 1, true); v.setUint16(22, ch, true);
+  v.setUint32(24, buf.sampleRate, true); v.setUint32(28, buf.sampleRate * ch * bps, true); v.setUint16(32, ch * bps, true); v.setUint16(34, bits, true); w(36, 'data'); v.setUint32(40, n * ch * bps, true);
+  const C = [...Array(ch)].map((_, c) => buf.getChannelData(c)); let o = 44;
+  for (let i = 0; i < n; i++) for (let c = 0; c < ch; c++){ const s = clamp(C[c][i], -1, 1);
+    if (fl) v.setFloat32(o, s, true); else if (bits === 16) v.setInt16(o, Math.round(s * 32767), true); else { const x = Math.round(s * 8388607); v.setUint8(o, x & 255); v.setUint8(o + 1, x >> 8 & 255); v.setUint8(o + 2, x >> 16 & 255); }
+    o += bps; }
+  return data;
+}
+function cartWav(si){
+  // export one ROM sound as a WAV at its native clock (decoded through the AM6070 law)
+  const b = SND[si]; if (!b) return; const rate = Math.round(PJ.engine.clock * Math.pow(2, (PJ.kit[si].tn - 16) / 16));
+  const fake = {numberOfChannels:1, length:b.length, sampleRate:rate, getChannelData:() => Float32Array.from(b, x => TOMROM.LAW[x])};
+  download((SNDNAME[si] || 'sound').replace(/\W+/g, '_') + '.wav', wav(fake, 16), 'audio/wav');
+}
+
+/* ---------------- panels ---------------- */
+const TABS = [['pattern', 'Pattern'], ['song', 'Song'], ['kit', 'Kit'], ['fx', 'FX'], ['midi', 'MIDI'], ['files', 'Files'], ['about', 'Info']];
+function render(){ fpRender(); renderTabs(); renderPanel(); status(); $('#hTempo').value = PJ.tempo; knobDraw(); }
+function renderTabs(){ const n = $('#tabs'); n.innerHTML = ''; for (const [k, t] of TABS) n.append(h('button', {className:UI.tab === k ? 'on' : '', on:{click:() => { UI.tab = k; renderTabs(); renderPanel(); }}}, t)); }
+function renderIfTab(t){ if (UI.tab === t) renderPanel(); }
+const sel = (opts, val, onch) => { const s = h('select', {on:{change:e => onch(e.target.value)}}); for (const o of opts){ const [v, t] = Array.isArray(o) ? o : [o, o]; s.append(h('option', {value:v, selected:String(v) === String(val)}, t)); } return s; };
+const num = (val, min, max, onch, step = 1) => h('input', {type:'number', min, max, step, value:val, on:{change:e => onch(clamp(+e.target.value, min, max))}});
+const rng = (label, val, min, max, step, onch, fmt = v => v) => { const sp = h('span', {}, fmt(val));
+  return h('label', {}, label + ' ', sp, h('input', {type:'range', min, max, step, value:val, on:{input:e => { sp.textContent = fmt(+e.target.value); onch(+e.target.value); }}})); };
+const chk = (label, val, onch) => h('label', {}, h('input', {type:'checkbox', checked:!!val, on:{change:e => onch(e.target.checked)}}), label);
+const btn = (t, f, on) => h('button', {className:on ? 'on' : '', on:{click:f}}, t);
+function renderPanel(){
+  const P = $('#panel'); P.innerHTML = '';
+  ({pattern:panelPattern, song:panelSong, kit:panelKit, fx:panelFx, midi:panelMidi, files:panelFiles, about:panelAbout})[UI.tab](P);
+}
+let gridCells = null;
+function panelPattern(P){
+  const p = getPat(PJ.pat), L = patLen(p);
+  P.append(h('div', {className:'row'},
+    h('label', {}, 'Pattern', num(PJ.pat, 0, 99, v => { PJ.pat = v; if (seq.playing && seq.mode === 'pattern'){ seq.plan = [{pat:v}]; seq.planI = 1; } save(); render(); })),
+    h('label', {}, 'Measures', num(p.meas, 1, 99, v => { resizePattern(p, v, p.sig); save(); renderPanel(); })),
+    h('label', {}, 'Time sig', num(p.sig[0], 1, 16, v => { resizePattern(p, p.meas, [v, p.sig[1]]); save(); renderPanel(); }), '/', sel([2, 4, 8, 16], p.sig[1], v => { resizePattern(p, p.meas, [p.sig[0], +v]); save(); renderPanel(); })),
+    h('label', {}, 'Error correct 1/', sel(TOMP.EC.map((v, i) => [i, v]), PJ.rec.ec, v => { PJ.rec.ec = +v; save(); fpRender(); })),
+    h('label', {}, 'Grid', sel([[8, '1/8'], [12, '1/8T'], [16, '1/16'], [24, '1/16T'], [32, '1/32'], [48, '1/32T'], [96, '1/96']], UI.res, v => { UI.res = +v; renderPanel(); })),
+    h('label', {}, 'Level', sel([7, 6, 5, 4, 3, 2, 1, 0], UI.lvl, v => UI.lvl = +v))));
+  P.append(h('div', {className:'row'},
+    chk('Metronome', PJ.rec.metro, v => { PJ.rec.metro = v; save(); }), chk('Click on play', UI.metroAlways, v => UI.metroAlways = v),
+    chk('Quantize', PJ.rec.quant, v => { PJ.rec.quant = v; save(); }), chk('Stack', PJ.rec.stack, v => { PJ.rec.stack = v; save(); }), chk('Auto repeat', PJ.rec.autoRepeat, v => { PJ.rec.autoRepeat = v; save(); }),
+    h('label', {}, 'Improv %', num(PJ.rec.improv, 0, 99, v => { PJ.rec.improv = v; save(); }))));
+  P.append(h('div', {className:'row'},
+    btn('◀ Reframe', () => { reframe(p, -ecTicks()); save(); renderPanel(); }), btn('Reframe ▶', () => { reframe(p, ecTicks()); save(); renderPanel(); }),
+    btn('Copy/Append to…', () => { const t = prompt('Target pattern (0-99)'); if (t != null && t !== '') { copyAppendPattern(PJ.pat, clamp(+t, 0, 99)); save(); renderPanel(); } }),
+    btn('Double', () => { const ev = p.ev.map(e => ({...e, t:e.t + L})); if (p.meas * 2 <= 99){ p.meas *= 2; p.ev.push(...ev); save(); renderPanel(); } }),
+    btn('Erase pattern', () => { if (confirm('Erase pattern ' + PJ.pat + '?')){ PJ.patterns[PJ.pat] = {meas:1, sig:[4, 4], ev:[]}; save(); renderPanel(); } })));
+  // grid
+  const step = WHOLE / UI.res, cols = Math.round(L / step), beat = WHOLE / p.sig[1], ml = L / p.meas;
+  const tbl = h('table'); gridCells = [];
+  const rows = []; for (let i = 0; i < 16; i++) if (i < 8 || SND[i] || p.ev.some(e => e.i === i)) rows.push(i);
+  for (const i of rows){
+    const tr = h('tr'); tr.append(h('th', {className:UI.inst === i ? 'sel' : '', on:{click:() => { UI.inst = i; playNow(i); renderPanel(); fpRender(); }}}, SNDNAME[i] || INST_NAMES[i] || 'Cart ' + (i - 7)));
+    for (let c = 0; c < cols; c++){
+      const t0 = c * step, t1 = t0 + step, ev = p.ev.filter(e => e.i === i && e.t >= t0 && e.t < t1);
+      const td = h('td', {className:(t0 % beat === 0 ? 'beat ' : '') + (t0 % ml === 0 && c ? 'bar ' : '') + (ev.length ? 'n' : '')});
+      if (ev.length) td.style.opacity = 0.35 + ev[0].l / 7 * 0.65;
+      td.title = ev.length ? `level ${ev[0].l}${ev[0].tn != null ? ', tune ' + ev[0].tn : ''}` : '';
+      td.onclick = e => { if (ev.length && !e.shiftKey) p.ev = p.ev.filter(x => !ev.includes(x)); else if (ev.length) ev[0].l = (ev[0].l + 6) % 8; else { p.ev.push({t:t0, i, l:UI.lvl}); p.ev.sort((a, b) => a.t - b.t); ensureAudio(); playNow(i, {l:UI.lvl}); }
+        if (seq.cur && seq.cur.n === PJ.pat) startPatternKeep(); save(); renderPanel(); };
+      tr.append(td); gridCells.push({td, c});
+    }
+    tbl.append(tr);
+  }
+  P.append(h('div', {className:'grid'}, tbl));
+  P.append(h('p', {className:'muted'}, `${p.ev.length} notes · ${p.meas} × ${p.sig.join('/')} · ${L} ticks at 96 PPQ (TOM grid 1/96 = 4 ticks). Click adds, click again removes, shift-click changes the level. Keys A S D F G H J K play the pads, space starts, R toggles record.`));
+  gridCells.step = step;
+}
+function drawPlayhead(){
+  if (!gridCells || !seq.cur || seq.cur.n !== PJ.pat) return;
+  const c = Math.floor(nowTick() / gridCells.step);
+  for (const g of gridCells) g.td.classList.toggle('ph', g.c === c);
+}
+function panelSong(P){
+  const s = PJ.songs[PJ.song];
+  P.append(h('div', {className:'row'},
+    h('label', {}, 'Song', num(PJ.song, 0, 99, v => { PJ.song = v; UI.songStep = 0; save(); render(); })),
+    s ? h('label', {}, 'Initial tempo', num(s.tempo, 40, 240, v => { s.tempo = v; save(); })) : null,
+    s ? h('label', {}, 'Human factor %', num(s.human, 0, 99, v => { s.human = v; save(); })) : null,
+    chk('Loop song', PJ.songLoop, v => { PJ.songLoop = v; save(); }),
+    btn('▶ Play song', () => { stop(); UI.mode = 'song'; play(true); }),
+    s ? btn('Erase song', () => { if (confirm('Erase song ' + PJ.song + '?')){ PJ.songs[PJ.song] = null; save(); renderPanel(); } }) : btn('New song', () => { PJ.songs[PJ.song] = {tempo:PJ.tempo, human:0, steps:[]}; save(); renderPanel(); })));
+  if (!s) return;
+  const list = h('div', {className:'steps'});
+  const desc = x => ({p:'Pattern ' + x.n + (PJ.patterns[x.n] ? ` (${PJ.patterns[x.n].meas} meas)` : ' (empty)'), sub:'Sub song ' + x.n, start:'Start repeat', end:'End repeat × ' + (x.n || '∞'), tempo:'Tempo → ' + x.v, vol:'Volume → ' + x.v})[x.k];
+  s.steps.forEach((x, k) => list.append(h('div', {className:UI.songStep === k ? 'cur' : '', on:{click:() => { UI.songStep = k; renderPanel(); }}},
+    h('b', {}, String(k + 1).padStart(2, '0')), h('span', {}, desc(x)),
+    x.k !== 'start' ? num(x.n != null ? x.n : x.v, x.k === 'tempo' ? 40 : 0, x.k === 'tempo' ? 240 : x.k === 'vol' ? 7 : 99, v => { if (x.n != null) x.n = v; else x.v = v; save(); }) : null,
+    btn('↑', e => { e.stopPropagation(); if (k){ s.steps.splice(k - 1, 0, s.steps.splice(k, 1)[0]); save(); renderPanel(); } }),
+    btn('✕', e => { e.stopPropagation(); s.steps.splice(k, 1); save(); renderPanel(); }))));
+  P.append(list);
+  const ins = st => { s.steps.splice(Math.min(UI.songStep + 1, s.steps.length), 0, st); UI.songStep = Math.min(UI.songStep + 1, s.steps.length - 1); save(); renderPanel(); };
+  P.append(h('div', {className:'row'}, h('span', {className:'muted'}, 'Insert after the selected step:'),
+    btn('+ Pattern', () => ins({k:'p', n:PJ.pat})), btn('+ Start repeat', () => ins({k:'start'})), btn('+ End repeat', () => ins({k:'end', n:2})),
+    btn('+ Tempo', () => ins({k:'tempo', v:PJ.tempo})), btn('+ Volume', () => ins({k:'vol', v:7})), btn('+ Sub song', () => ins({k:'sub', n:0}))));
+  const tl = timeline('song', 1); P.append(h('p', {className:'muted'}, `${s.steps.length} steps · plays ${tl.len / PPQ} beats, ${tl.secs.toFixed(1)} s`));
+}
+function panelKit(P){
+  P.append(h('div', {className:'row'},
+    h('label', {}, 'Kit preset', sel(Object.keys(TOMP.KITS), PJ.kitName, v => { PJ.kitName = v; PJ.kit = TOMP.kit(v); pushParams(); renderPanel(); })),
+    h('label', {}, 'Cartridge', ROM.carts.length ? sel(ROM.carts.map((c, i) => [i, String(i).padStart(2, '0') + ' ' + c.name + ' (' + c.sounds.length + ')']), PJ.cart, v => { PJ.cart = +v; assignSounds(); save(); renderPanel(); fpRender(); }) : h('span', {}, 'no ROMs loaded'))));
+  const t = h('table', {className:'kit'});
+  t.append(h('tr', {}, ...['Sound', 'Tune (0-31)', 'Vol', 'Pan', 'Rev', 'REV7', 'TC', ''].map(x => h('th', {}, x))));
+  for (let i = 0; i < 16; i++){
+    if (i >= 8 && !SND[i]) continue;
+    const k = PJ.kit[i], rate = Math.round(PJ.engine.clock * Math.pow(2, (k.tn - 16) / 16));
+    const rl = h('span', {className:'muted'}, ' ' + (rate / 1000).toFixed(1) + 'k');
+    t.append(h('tr', {},
+      h('td', {}, h('b', {}, SNDNAME[i] || INST_NAMES[i] || ''), h('div', {className:'muted'}, SND[i] ? SND[i].length + ' bytes' : 'no sound')),
+      h('td', {}, h('input', {type:'range', min:0, max:31, value:k.tn, on:{input:e => { k.tn = +e.target.value; rl.textContent = ' ' + (PJ.engine.clock * Math.pow(2, (k.tn - 16) / 16) / 1000).toFixed(1) + 'k'; save(); }, change:() => playNow(i)}}), rl),
+      h('td', {}, sel([0, 1, 2, 3, 4, 5, 6, 7], k.vol, v => { k.vol = +v; save(); playNow(i); })),
+      h('td', {}, sel([[0, 'L'], [1, 'C'], [2, 'R']], k.pan, v => { k.pan = +v; save(); playNow(i); })),
+      h('td', {}, h('input', {type:'checkbox', checked:k.rev, on:{change:e => { k.rev = e.target.checked; save(); playNow(i); }}})),
+      h('td', {}, h('input', {type:'range', min:0, max:1, step:0.01, value:k.rs, on:{input:e => { k.rs = +e.target.value; save(); }}})),
+      h('td', {}, h('input', {type:'range', min:0, max:1, step:0.01, value:k.ts, on:{input:e => { k.ts = +e.target.value; save(); }}})),
+      h('td', {}, btn('▶', () => { ensureAudio(); playNow(i); }), btn('WAV', () => cartWav(i)))));
+  }
+  P.append(t);
+  P.append(h('p', {className:'muted'}, 'Tune sets the voice clock: the sample rate the ROM plays at, 32 steps, 16 = as sampled. Open and closed hat share a channel (choke). Levels follow the firmware volume table.'));
+}
+function panelFx(P){
+  const fx = PJ.fx, r = fx.rev, t = fx.tc, E = PJ.engine;
+  const upd = () => pushParams();
+  P.append(h('h3', {}, 'Yamaha REV7-style reverb'));
+  P.append(h('div', {className:'row'}, chk('On', fx.revOn, v => { fx.revOn = v; upd(); }),
+    h('label', {}, 'Program', sel(Object.keys(TOMP.REV7), fx.revName, v => { fx.revName = v; fx.rev = {...TOMP.REV7[v], level:r.level != null ? r.level : 0.8}; upd(); renderPanel(); }))));
+  P.append(h('div', {className:'knobs'},
+    rng('Reverb time', r.rt, 0.3, 10, 0.1, v => { r.rt = v; upd(); }, v => v.toFixed(1) + ' s'),
+    rng('HF ratio (RT HIGH)', r.hf, 0.1, 1, 0.05, v => { r.hf = v; upd(); }, v => v.toFixed(2)),
+    rng('Pre-delay', r.pre, 0, 200, 1, v => { r.pre = v; upd(); }, v => v + ' ms'),
+    rng('Room size', r.size, 0.3, 2.4, 0.05, v => { r.size = v; upd(); }, v => v.toFixed(2)),
+    rng('ER level', r.er, 0, 1, 0.01, v => { r.er = v; upd(); }, v => v.toFixed(2)),
+    rng('Reverb level', r.rev, 0, 1, 0.01, v => { r.rev = v; upd(); }, v => v.toFixed(2)),
+    rng('ER spacing', r.erScale, 0.3, 8, 0.1, v => { r.erScale = v; upd(); }, v => v.toFixed(1) + '×'),
+    rng('Diffusion', r.diff, 0.3, 0.85, 0.01, v => { r.diff = v; upd(); }, v => v.toFixed(2)),
+    rng('High-pass', r.hpf, 20, 1000, 5, v => { r.hpf = v; upd(); }, v => v + ' Hz'),
+    rng('Low-pass', r.lpf, 2000, 14000, 100, v => { r.lpf = v; upd(); }, v => v + ' Hz'),
+    h('label', {}, 'ER type', sel(['hall', 'room', 'plate', 'random', 'gate', 'reverse'], r.type, v => { r.type = v; upd(); })),
+    chk('Gate', r.gate, v => { r.gate = v; upd(); }),
+    rng('Gate threshold', r.thr || -30, -60, 0, 1, v => { r.thr = v; upd(); }, v => v + ' dB'),
+    rng('Gate hold', r.hold || 180, 20, 800, 5, v => { r.hold = v; upd(); }, v => v + ' ms'),
+    rng('Return level', r.level, 0, 1.5, 0.01, v => { r.level = v; upd(); }, v => v.toFixed(2))));
+  P.append(h('h3', {}, 'TC Electronic 2290-style delay'));
+  P.append(h('div', {className:'row'}, chk('On', fx.tcOn, v => { fx.tcOn = v; upd(); }),
+    h('label', {}, 'Preset', sel(Object.keys(TOMP.TC2290), fx.tcName, v => { fx.tcName = v; fx.tc = {timeL:375, timeR:500, ...TOMP.TC2290[v]}; upd(); renderPanel(); })),
+    h('label', {}, 'Sync', sel([['', 'free (ms)'], '1/2', '1/4', '1/4d', '1/4t', '1/8', '1/8d', '1/8t', '1/16'], t.sync, v => { t.sync = v; upd(); })),
+    btn('Tap', () => { const n = performance.now(); if (UI.tap && n - UI.tap < 2000){ t.sync = ''; t.timeL = Math.round(n - UI.tap); t.timeR = t.pp ? t.timeL : Math.round(t.timeL * 1.5); upd(); renderPanel(); } UI.tap = n; })));
+  P.append(h('div', {className:'knobs'},
+    rng('Delay L', t.timeL || 375, 1, 4000, 1, v => { t.timeL = v; upd(); }, v => v + ' ms'),
+    rng('Delay R', t.timeR || 500, 1, 4000, 1, v => { t.timeR = v; upd(); }, v => v + ' ms'),
+    rng('Feedback', t.fb, 0, 0.95, 0.01, v => { t.fb = v; upd(); }, v => Math.round(v * 100) + '%'),
+    chk('Ping-pong', t.pp, v => { t.pp = v; upd(); }),
+    rng('Mod depth', t.mdepth, 0, 10, 0.1, v => { t.mdepth = v; upd(); }, v => v.toFixed(1) + ' ms'),
+    rng('Mod speed', t.mrate, 0.05, 5, 0.05, v => { t.mrate = v; upd(); }, v => v.toFixed(2) + ' Hz'),
+    rng('High cut', t.hicut, 1000, 16000, 100, v => { t.hicut = v; upd(); }, v => v + ' Hz'),
+    rng('Low cut', t.locut, 20, 1000, 5, v => { t.locut = v; upd(); }, v => v + ' Hz'),
+    rng('Dynamic (duck)', t.duck, 0, 1, 0.01, v => { t.duck = v; upd(); }, v => Math.round(v * 100) + '%'),
+    rng('Duck threshold', t.thr, -60, 0, 1, v => { t.thr = v; upd(); }, v => v + ' dB'),
+    rng('Release', t.release, 10, 2000, 10, v => { t.release = v; upd(); }, v => v + ' ms'),
+    rng('Return level', t.level, 0, 1.5, 0.01, v => { t.level = v; upd(); }, v => v.toFixed(2))));
+  P.append(h('h3', {}, 'TOM circuit'));
+  P.append(h('div', {className:'knobs'},
+    rng('Voice clock (tune 16)', E.clock, 18000, 32000, 50, v => { E.clock = v; upd(); }, v => (v / 1000).toFixed(2) + ' kHz'),
+    rng('Output filter', E.outFc, 3000, 18000, 100, v => { E.outFc = v; upd(); }, v => (v / 1000).toFixed(1) + ' kHz'),
+    rng('Output drive', E.drive, 0.5, 4, 0.05, v => { E.drive = v; upd(); }, v => v.toFixed(2)),
+    rng('Master', E.master, 0, 1, 0.01, v => { E.master = v; upd(); knobDraw(); }, v => Math.round(v * 100) + '%'),
+    chk('Output stage (filter, coupling, op-amp)', E.circuit, v => { E.circuit = v; upd(); }),
+    chk('Hat choke', E.choke, v => { E.choke = v; upd(); })));
+  P.append(h('div', {className:'row'}, h('label', {}, 'Audio sample rate', sel([['auto', 'Device default'], 44100, 48000, 88200, 96000], PJ.sr, v => { PJ.sr = v; save(); restartAudio().then(status); }))));
+}
+function panelMidi(P){
+  const M = PJ.midi;
+  P.append(h('div', {className:'row'}, btn(midi ? 'MIDI on' : 'Enable MIDI', midiEnable, !!midi),
+    midi ? h('label', {}, 'In', sel([['all', 'All inputs'], ...[...midi.inputs.values()].map(p => [p.id, p.name])], M.inId, v => { M.inId = v; save(); })) : null,
+    midi ? h('label', {}, 'Out', sel([['', 'None'], ...[...midi.outputs.values()].map(p => [p.id, p.name])], M.outId, v => { M.outId = v; save(); })) : null));
+  P.append(h('div', {className:'row'},
+    h('label', {}, 'Channel', num(M.ch, 1, 16, v => { M.ch = v; save(); fpRender(); })),
+    h('label', {}, 'Mode', sel([[1, '1 Omni'], [2, '2 Channel'], [3, '3 Off']], M.mode, v => { M.mode = +v; save(); })),
+    h('label', {}, 'Clock in', sel([[0, 'Internal'], [24, 'MIDI 24 PPQ'], [48, '48 PPQ'], [96, '96 PPQ']], M.clockIn, v => { M.clockIn = +v; save(); status(); })),
+    h('label', {}, 'Clock out', sel(CLK_OUT.map(v => [v, v === 0 ? 'Off' : v === 24 ? 'MIDI clock 24 PPQ' : v + ' PPQ pulses']), M.clockOut, v => { M.clockOut = +v; save(); })),
+    chk('Notes out', M.notesOut, v => { M.notesOut = v; save(); }), chk('Thru', M.thru, v => { M.thru = v; save(); })));
+  P.append(h('div', {className:'row'}, btn('Send data dump (SysEx)', sendDump), btn('Load dump / project…', () => $('#fProj').click()),
+    h('label', {}, 'Footswitch (CC64)', sel([[0, 'Start/Stop'], [1, 'Pattern +'], [2, 'Cartridge'], [3, 'Song +'], [4, 'Tempo +'], [5, 'Tempo −']], PJ.foot, v => { PJ.foot = +v; save(); }))));
+  P.append(h('h3', {}, 'Note map (from the firmware table at 0x343F)'));
+  const t = h('table', {className:'kit'}); t.append(h('tr', {}, h('th', {}, 'Note'), h('th', {}, 'Voice')));
+  for (const [n, i] of Object.entries(TOMP.NOTE_MAP)) t.append(h('tr', {}, h('td', {}, n), h('td', {}, (SNDNAME[i] || INST_NAMES[i] || 'Cart ' + (i - 7)))));
+  t.append(h('tr', {}, h('td', {}, '61'), h('td', {}, 'Reverse the current instrument')));
+  t.append(h('tr', {}, h('td', {}, '62 / 63 / 64'), h('td', {}, 'Pan the current instrument L / C / R')));
+  t.append(h('tr', {}, h('td', {}, '65 – 96'), h('td', {}, 'Current instrument at tunings 0 – 31')));
+  t.append(h('tr', {}, h('td', {}, 'Velocity'), h('td', {}, 'Level = vel ÷ 16, +1 below 7 (firmware 0x2367)')));
+  t.append(h('tr', {}, h('td', {}, 'Pitch bend · Program · CC7 · CC64'), h('td', {}, 'Tuning · Pattern/Song number · Master · Footswitch')));
+  P.append(t);
+  P.append(h('h3', {}, 'MIDI learn (CC)'));
+  const L = h('div', {className:'knobs'});
+  for (const k of Object.keys(LEARN)){ const cc = Object.keys(M.learn).find(c => M.learn[c] === k);
+    L.append(h('label', {}, k, h('span', {}, cc != null ? 'CC ' + cc : '—'), h('div', {}, btn(UI.learn === k ? 'Move a control…' : 'Learn', () => { UI.learn = UI.learn === k ? null : k; renderPanel(); }, UI.learn === k), cc != null ? btn('✕', () => { delete M.learn[cc]; save(); renderPanel(); }) : null))); }
+  P.append(L);
+}
+function panelFiles(P){
+  P.append(h('h3', {}, 'Sound ROMs'));
+  P.append(h('div', {className:'row'}, btn('Load ROM files (zip / .bin)…', () => { ensureAudio(); $('#fRom').click(); }), ROM.carts.length ? btn('Forget ROMs', async () => { await TOMROM.clear(); ROM = {carts:[], firmware:null}; assignSounds(); renderPanel(); }) : null));
+  if (ROM.carts.length){
+    const t = h('table', {className:'kit'}); t.append(h('tr', {}, ...['#', 'Cart', 'File', 'Sounds (bytes)'].map(x => h('th', {}, x))));
+    ROM.carts.forEach((c, i) => t.append(h('tr', {}, h('td', {}, i), h('td', {}, c.name), h('td', {}, c.file), h('td', {className:'muted'}, c.sounds.map(s => s.bytes.length).join(' · ')))));
+    P.append(t);
+    if (ROM.firmware) P.append(h('p', {className:'muted'}, 'Firmware image found: ' + ROM.firmware.length + ' bytes (v1.6). Used for reference only.'));
+  } else P.append(h('p', {className:'muted'}, 'No ROMs loaded. They are kept in this browser only.'));
+  const ex = {scope:'pattern', loops:1, ppq:96, format:1, per:true, rate:44100, bits:16, tail:2};
+  P.append(h('h3', {}, 'Export'));
+  P.append(h('div', {className:'row'},
+    h('label', {}, 'What', sel([['pattern', 'Current pattern'], ['song', 'Current song']], ex.scope, v => ex.scope = v)),
+    h('label', {}, 'Loops', num(1, 1, 64, v => ex.loops = v))));
+  P.append(h('div', {className:'row'},
+    h('label', {}, 'PPQ', sel([24, 48, 96, 120, 192, 240, 384, 480, 960], 96, v => ex.ppq = +v)),
+    h('label', {}, 'Format', sel([[1, 'Type 1'], [0, 'Type 0']], 1, v => ex.format = +v)),
+    chk('Track per sound', true, v => ex.per = v),
+    btn('Export MIDI', () => exportMidi(ex.scope, ex.loops, ex.ppq, ex.format, ex.per))));
+  P.append(h('div', {className:'row'},
+    h('label', {}, 'Sample rate', sel([22050, 25000, 32000, 44100, 48000, 88200, 96000, 192000], 44100, v => ex.rate = +v)),
+    h('label', {}, 'Bits', sel([[16, '16'], [24, '24'], [32, '32 float']], 16, v => ex.bits = +v)),
+    h('label', {}, 'Tail s', num(2, 0, 20, v => ex.tail = v)),
+    btn('Export WAV', () => renderWav(ex.scope, ex.loops, ex.rate, ex.bits, ex.tail))));
+  const im = {quant:true, asSong:true, chunk:4, chromatic:false};
+  P.append(h('h3', {}, 'Import MIDI file'));
+  P.append(h('div', {className:'row'}, chk('Quantize to Error Correct', true, v => im.quant = v), chk('Long files → patterns + song', true, v => im.asSong = v),
+    h('label', {}, 'Measures per pattern', num(4, 1, 99, v => im.chunk = v)), chk('Map non-drum notes', false, v => im.chromatic = v),
+    btn('Import…', () => { $('#fMid').onchange = async e => { const f = e.target.files[0]; e.target.value = ''; if (f) try { importMidi(await f.arrayBuffer(), im); } catch(err){ toast(err.message); } }; $('#fMid').click(); })));
+  P.append(h('p', {className:'muted'}, 'Imports into pattern ' + PJ.pat + ' (or the empty patterns from there on). Any PPQ is converted to the 96 PPQ grid.'));
+  P.append(h('h3', {}, 'Project'));
+  P.append(h('div', {className:'row'}, btn('Save project (.json)', saveProjectFile), btn('Load project / .syx…', () => $('#fProj').click()),
+    btn('Reset to factory', () => { if (confirm('Replace all patterns, songs and settings with the factory demo?')){ PJ = freshProject(); save(); pushParams(); assignSounds(); render(); } })));
+}
+function panelAbout(P){
+  P.innerHTML = `<h3>What this is</h3>
+<p>A model of the Sequential Circuits TOM (model 420, 1985) built from its v1.6 firmware and cart ROMs. The sounds are the real ROM bytes, played through a model of the voice circuit. The firmware supplied the sequencer timing, the MIDI note map, the velocity curve, the level table and the 7-segment font on the display.</p>
+<ul>
+<li><b>Carts:</b> two 32 KB chips. Each chip has a nibble-wide header: magic 5, A, then the sound count, then a start, length and flags for each sound, in 16-bit words. Samples are 8-bit sign/magnitude, decoded with the AM6070 mu-law companding DAC law (13-bit range).</li>
+<li><b>Sequencer:</b> the Error Correct table in the firmware (2, 4, 6, 8, 12, 16, 24, 32, 48, 96 with 48…1 ticks) puts the TOM grid at 24 PPQ (a 1/96 note). This app runs at 96 PPQ inside and quantizes to that grid.</li>
+<li><b>MIDI:</b> the receive interrupt is on NMI (6850 ACIA at 0x4000). Notes 35–60 go to the voices through the table at 0x343F, notes 65–96 give 32 tunings, 61 is reverse and 62–64 pan. Clock (F8), start (FA), continue (FB), stop (FC), song position and song select are parsed.</li>
+<li><b>Voice clock:</b> the nominal 25 kHz at tuning 16 is an estimate from the ROM audio (kick ~65 Hz, snare ~180 Hz, hats reaching Nyquist). The real clock circuit is in the TM420 service manual, which I couldn't find. You can change it under FX → TOM circuit.</li>
+<li><b>REV7 and TC 2290:</b> functional models of those units' controls and character, not ROM-accurate copies.</li></ul>
+<p class="muted">Full notes: REVERSE.md in this folder. No ROM data is stored in this app; you load your own files, and they stay in this browser.</p>`;
+}
+
+/* ---------------- header ---------------- */
+$('#bPlay').onclick = () => { ensureAudio(); seq.playing ? stop() : play(); };
+$('#bRec').onclick = () => { ensureAudio(); seq.rec = !seq.rec; if (seq.rec && !seq.playing) play(false); fpRender(); };
+$('#hTempo').onchange = e => setTempo(+e.target.value);
+
+/* ---------------- boot ---------------- */
+window.TOMAPP = {get PJ(){ return PJ; }, onMidi, seq, UI, timeline, padHit};
+buildFP(); render();
+(async () => { const files = await TOMROM.load(); if (files) try { const r = TOMROM.build(files); if (r.carts.length){ ROM = r; assignSounds(); render(); } } catch(e){} if (!ROM.carts.length) $('#romgate').classList.add('show'); })();
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+})();

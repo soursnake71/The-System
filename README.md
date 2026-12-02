@@ -29,6 +29,17 @@ A vintage sampler in your phone or your DAW. Import any audio or video file, pic
 - Android app: the `twelve-latest` release (`omega-twelve.apk`, built by `.github/workflows/twelve-apk.yml`). Web: `https://<your-username>.github.io/<repo>/twelve/`.
 - VST3 (and AU on Mac, plus a standalone app): Omega Twelve (effect: live input through the sampler, and samples from MIDI) and Omega Twelve Instrument, in the `vst3-latest` release. The plugin's engine (`plugins/twelve/Twelve.h`) is a line-for-line port of `twelve/engine.js`; `twelve/tools/compare.mjs` checks they render the same samples.
 
+## TOM 420 (`/tom/`): Sequential Circuits TOM model
+A model of the 1985 Sequential TOM drum machine, worked out from its v1.6 firmware and cart ROMs (`tom/REVERSE.md`).
+- The faceplate is the real panel: Pattern / Song / Control, Function Select, the 13-row function list, the keypad with Press 0 to Execute, Tempo, Reverse, Cartridge, Start/Stop and the 8 pads. The 2-digit display uses the firmware's own 7-segment font.
+- Load your own TOM ROMs (the TOM v1.6 zip, TOM16.bin or the cart .bin files). They stay in the browser, and no ROM data is in this repo. 16 carts are supported, with internal sounds on the pads and the Cartridge button for the cart sounds.
+- Voice-circuit model: AM6070 companding DAC, band-limited sample-and-hold at the voice clock (32 tunings), the firmware level table, L/C/R pan, reverse, 4-deep stack, hat choke, and the output filter, coupling and op-amp stage.
+- Sequencer: 96 PPQ inside, quantized to the TOM's 24 PPQ grid (Error Correct 2-96). Up to 99 measures in any time signature, 100 patterns and 100 songs. Real-time and single-step recording, metronome, Improv, Stack, Reframe, Copy/Append, auto repeat and Human Factor. Songs support repeats, sub songs, tempo and volume changes.
+- MIDI: the firmware note map (35-60), 32 tunings on notes 65-96, reverse and pan keys, velocity to level, pitch bend, program change, clock in (24/48/96 PPQ), clock out, start/stop/continue/song position, SysEx data dump, footswitch, MIDI learn and thru.
+- MIDI file import (any PPQ, long files split into patterns plus a song) and export (24-960 PPQ, type 0/1, track per sound). WAV export at 22.05-192 kHz in 16/24/32-bit float.
+- Effects: a Yamaha REV7-style reverb (12 programs: hall, room, vocal, plate, early reflections, gate, reverse gate and more) and a TC 2290-style dynamic delay (10 presets).
+- Presets: 9 kits, demo patterns and songs. Open `https://<your-username>.github.io/<repo>/tom/`.
+
 ## Using a USB-C interface
 Plug it in, open the Audio tab and tap Enable input. When Chrome asks, allow the microphone. Pick the interface under Setup, then Device if it isn't the default.
 

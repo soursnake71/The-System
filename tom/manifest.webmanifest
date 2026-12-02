@@ -1,0 +1,2 @@
+{"name":"TOM 420","short_name":"TOM","description":"A Sequential Circuits TOM drum machine model: cart ROM playback through a voice-circuit model, 96 PPQ sequencer, songs, MIDI, REV7 and TC 2290 effects.","start_url":"./","scope":"./","display":"standalone","orientation":"any","background_color":"#16181b","theme_color":"#16181b",
+ "icons":[{"src":"icon.svg","sizes":"any","type":"image/svg+xml"},{"src":"icon-192.png","sizes":"192x192","type":"image/png"},{"src":"icon-512.png","sizes":"512x512","type":"image/png","purpose":"any maskable"}]}
