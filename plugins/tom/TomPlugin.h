@@ -51,14 +51,23 @@ public:
     juce::String importAudio(const juce::String& name, juce::AudioFormatReader& r);
     void removeCart(int index);
     const std::vector<rom::Cart>& carts() const { return cartList; }
-    int cartIndex() const;
-    void selectCart(int index);
-    // a pad's sound: "" = default (internal 1-8, selected cartridge for 9-16), else "cartId/soundIndex"
-    juce::String padSource(int pad) const { return padSrc[(size_t) juce::jlimit(0, 15, pad)]; }
-    void setPadSource(int pad, const juce::String& src);
-    juce::String padName(int pad) const { return padNames[(size_t) juce::jlimit(0, 15, pad)]; }
-    bool padHasSound(int pad) const { return padBytes[(size_t) juce::jlimit(0, 15, pad)].size() > 0; }
-    juce::MemoryBlock cartImage(const std::vector<int>& pads, juce::String& err) const;
+    // ---- banks: every loaded cartridge at once. Instrument = bank * 8 + pad; bank 0 is the internal set ----
+    static constexpr int MAXB = 32, MAXI = MAXB * 8;
+    int numBanks() const { return juce::jmax(1, (int) bankIds.size()); }
+    juce::String bankName(int b) const;
+    int bankOfCart(int cartIndex) const;
+    void setPadBank(int b);                                                 // the bank the 8 pads play
+    void nextBank(int d) { setPadBank((padBank.load() + d + numBanks()) % numBanks()); }
+    std::atomic<int> padBank {0}, cartBank {1};                             // cartBank: where MIDI cart notes (48-60) go
+    int cartIndex() const;                                                  // the cart of cartBank, in carts()
+    // an instrument's sound: "" = pad (i & 7) of bank (i >> 3), else "cartId/soundIndex"
+    juce::String instSource(int i) const { auto it = srcMap.find(i); return it == srcMap.end() ? juce::String() : it->second; }
+    void setInstSource(int i, const juce::String& src);
+    juce::String instName(int i) const { return i >= 0 && i < MAXI ? instNames[(size_t) i] : juce::String(); }
+    bool instHasSound(int i) const { return i >= 0 && i < MAXI && !instBytes[(size_t) i].empty(); }
+    // pads in the kit's parameters: 1-8 the internal set, 9-16 every cartridge bank
+    static int paramPad(int i) { return i < 8 ? i : 8 + (i & 7); }
+    juce::MemoryBlock cartImage(const std::vector<int>& insts, juce::String& err) const;
     juce::MemoryBlock cartImageOf(int cart, juce::String& err) const;
 
     // ---- sequencer (message thread) ----
@@ -69,11 +78,12 @@ public:
     void rebuildTimeline();
 
     // ---- live ----
-    void hitPad(int pad, int level = -1) { const int w = padW.load(); padQ[(size_t) (w & 63)] = {pad, level}; padW = w + 1; }
+    void hitPad(int inst, int level = -1) { const int w = padW.load(); padQ[(size_t) (w & 63)] = {inst, level}; padW = w + 1; }
     std::atomic<bool> internalPlay {false};
-    std::atomic<int> activeMask {0}, playingPattern {-1}, currentPad {0};
+    std::atomic<int> playingPattern {-1}, currentPad {0};                  // currentPad: the last instrument played
+    std::array<std::atomic<uint32_t>, 8> activeBits {};                    // sounding instruments
+    bool isActive(int i) const { return i >= 0 && i < MAXI && (activeBits[(size_t) (i >> 5)].load() >> (i & 31) & 1); }
     std::atomic<double> position {0};                                      // ticks into the timeline
-    std::atomic<bool> cartPads {false};
     juce::String reverseNote;                                               // shown by the editor
 
     static juce::AudioProcessorValueTreeState::ParameterLayout layout();
@@ -86,7 +96,9 @@ public:
 private:
     void rebuildCarts();
     void assignSounds();
-    Hit makeHit(int pad, int l, int tn = -1, int p = -1, int r = -1) const;
+    Hit makeHit(int inst, int l, int tn = -1, int p = -1, int r = -1) const;
+    void syncBanks();
+    void mapProjectBanks();
     void syncParams();
     void midiIn(const juce::MidiMessage& m, int offset, juce::MidiBuffer& out);
     void play(int pad, const Hit& h, int offset, juce::MidiBuffer& out);
@@ -97,17 +109,21 @@ private:
     std::map<std::string, std::vector<uint8_t>> files;                     // everything imported, kept in the state
     std::map<std::string, std::vector<std::string>> names;                  // user carts: {name, sound names...}
     std::vector<rom::Cart> cartList;
-    std::string cartId;
-    std::array<juce::String, 16> padSrc, padNames;
-    std::array<std::vector<uint8_t>, 16> padBytes;
+    std::string lastUserCart;
+    std::vector<std::string> bankIds;                                       // cart id per bank, [0] = internal
+    std::map<int, juce::String> srcMap;
+    std::array<juce::String, MAXI> instNames;
+    std::array<std::vector<uint8_t>, MAXI> instBytes;
 
     // sound hand-over to the audio thread
     juce::SpinLock soundLock;
-    std::array<std::vector<uint8_t>, 16> pendingSounds;
+    std::array<std::vector<uint8_t>, MAXI> pendingSounds;
     std::atomic<bool> soundsPending {false};
 
     // sequencer
     Project proj; juce::String projName, projJson;
+    std::vector<std::string> projBankIds, projBankNames;                    // the banks the project was made with
+    std::array<std::atomic<int>, MAXB> bankMap {};                         // project bank -> bank here
     int lastMode = -1, lastPat = -1, lastSong = -1;
     juce::SpinLock seqLock; Timeline timeline; std::atomic<bool> timelineDirty {true};
     double internalTicks = 0; bool wasPlaying = false; double lastHostTicks = -1;

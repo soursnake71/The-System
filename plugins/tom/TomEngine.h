@@ -170,11 +170,12 @@ struct Hit { int i = 0, l = 7, tn = 16, p = 1; bool r = false; double rs = 0, ts
 
 class Engine {
 public:
-    explicit Engine(double sampleRate) : sr(sampleRate), rev(sampleRate), tc(sampleRate) { snd.resize(16); setParams(P); voices.reserve(64); }
+    static constexpr int MAX_SOUNDS = 256;          // 32 banks x 8 pads
+    explicit Engine(double sampleRate) : sr(sampleRate), rev(sampleRate), tc(sampleRate) { snd.resize(MAX_SOUNDS); setParams(P); voices.reserve(64); }
     double sampleRate() const { return sr; }
     // not on the audio thread while it renders: the caller swaps sounds between blocks
-    void setSound(int i, std::vector<uint8_t> bytes) { if (i < 0 || i >= 16) return; voices.erase(std::remove_if(voices.begin(), voices.end(), [i](const Voice& v) { return v.i == i; }), voices.end()); snd[(size_t) i] = std::move(bytes); }
-    const std::vector<uint8_t>& sound(int i) const { return snd[(size_t) std::clamp(i, 0, 15)]; }
+    void setSound(int i, std::vector<uint8_t> bytes) { if (i < 0 || i >= MAX_SOUNDS) return; voices.erase(std::remove_if(voices.begin(), voices.end(), [i](const Voice& v) { return v.i == i; }), voices.end()); snd[(size_t) i] = std::move(bytes); }
+    const std::vector<uint8_t>& sound(int i) const { return snd[(size_t) std::clamp(i, 0, MAX_SOUNDS - 1)]; }
     void setParams(const EngineParams& p) { P = p; outL.lp(P.outFc, 0.65, sr); outR.lp(P.outFc, 0.65, sr); dcA = std::exp(-2 * PI * 8 / sr); }
     const EngineParams& params() const { return P; }
     void setRev(const RevParams& p) { rev.set(p); }
@@ -182,10 +183,11 @@ public:
     const RevParams& revParams() const { return rev.params(); }
     const TcParams& tcParams() const { return tc.params(); }
     void panic() { voices.clear(); }
-    int activeMask() const { int m = 0; for (auto& v : voices) if (!v.fade) m |= 1 << v.i; return m; }
+    // sounding instruments as 8 x 32 bits
+    void active(uint32_t bits[8]) const { for (int k = 0; k < 8; ++k) bits[k] = 0; for (auto& v : voices) if (!v.fade) bits[v.i >> 5] |= 1u << (v.i & 31); }
 
     void start(const Hit& h) {
-        const auto& data = snd[(size_t) std::clamp(h.i, 0, 15)]; if (data.empty()) return;
+        const auto& data = snd[(size_t) std::clamp(h.i, 0, MAX_SOUNDS - 1)]; if (data.empty()) return;
         for (auto& v : voices) { if (v.fade) continue; if (P.choke && ((h.i == 4 || h.i == 5) && (v.i == 4 || v.i == 5) && v.i != h.i)) v.fade = 1; }
         Voice* same[64]; size_t ns = 0; for (auto& v : voices) if (v.i == h.i && !v.fade && ns < 64) same[ns++] = &v;
         const size_t maxStack = !h.stack || !P.stack ? 1 : 4;

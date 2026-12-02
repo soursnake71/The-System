@@ -671,7 +671,9 @@ function download(name, data, type){
     const r = new FileReader(); r.onload = () => { const where = AndroidTom.save(String(r.result).split(',')[1], name, type || 'application/octet-stream'); toast(where.startsWith('error') ? 'Save failed: ' + where.slice(7) : 'Saved to ' + where, 4000); }; r.readAsDataURL(blob); return;
   }
   const a = h('a', {href:URL.createObjectURL(blob), download:name}); document.body.append(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 2000); }
-function exportable(){ const o = JSON.parse(JSON.stringify(PJ)); for (const p of o.patterns) if (p) p.ev.forEach(e => delete e._skip); return o; }
+function exportable(){ const o = JSON.parse(JSON.stringify(PJ)); for (const p of o.patterns) if (p) p.ev.forEach(e => delete e._skip);
+  o.bankNames = PJ.banks.map((id, b) => bankName(b));        // lets the plugin find the same carts by name
+  return o; }
 function saveProjectFile(){ download('tom-project.json', JSON.stringify(exportable()), 'application/json'); toast('Project saved'); }
 function loadDump(obj){
   if (obj.patterns && obj.songs){ const f = freshProject(); PJ = Object.assign(f, obj); for (const k of ['rec', 'fx', 'engine', 'midi']) PJ[k] = Object.assign({}, f[k], obj[k]); if (!PJ.banks) PJ.banks = []; if (!PJ.v) PJ.v = 1; if (ROM.carts.length){ migrate(); syncBanks(); } save(); pushParams(); assignSounds(); render(); toast('Data loaded'); }

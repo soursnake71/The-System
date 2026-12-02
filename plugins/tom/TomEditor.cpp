@@ -34,7 +34,7 @@ void Faceplate::paint(juce::Graphics& g) {
         g.setColour(juce::Colour(0xffff6a50)); g.fillEllipse(c.x - r, c.y - r, r * 2, r * 2); };
     const int mode = (int) proc.value("seqMode");
     const bool playing = proc.playingPattern.load() >= 0 || proc.internalPlay.load();
-    led(175, 52, mode == 1); led(261, 52, mode == 2); led(345, 54, mode == 0); led(188, 235, proc.cartPads.load()); led(80, 235, playing && (blink / 8) % 2 == 0);
+    led(175, 52, mode == 1); led(261, 52, mode == 2); led(345, 54, mode == 0); led(188, 235, proc.padBank.load() > 0); led(80, 235, playing && (blink / 8) % 2 == 0);
     led(126, 91, true);
     // pads that are sounding
     for (int k = 0; k < 8; ++k) if (flash[k] > 0) { const auto c = px((float) SPOTS[10 + k].x, (float) SPOTS[10 + k].y); const float s = (float) getWidth() * 0.04f;
@@ -45,7 +45,7 @@ void Faceplate::paint(juce::Graphics& g) {
         const int pp = proc.playingPattern.load();
         if (mode == 1) t = juce::String(pp >= 0 ? pp : (int) proc.value("pattern")).paddedLeft('0', 2);
         else if (mode == 2) t = juce::String((int) proc.value("song")).paddedLeft('0', 2);
-        else t = juce::String((int) proc.value(pid(proc.currentPad.load(), "tune"))).paddedLeft('0', 2);
+        else t = juce::String((int) proc.value(pid(TomProcessor::paramPad(proc.currentPad.load()), "tune"))).paddedLeft('0', 2);
     }
     bool dp = false; if (t.endsWithChar('.')) { dp = true; t = t.dropLastCharacters(1); }
     t = t.substring(t.length() - 2);
@@ -66,8 +66,9 @@ void Faceplate::paint(juce::Graphics& g) {
 }
 void Faceplate::timerCallback() {
     blink++;
-    const int m = proc.activeMask.load(), bank = proc.cartPads.load() ? 8 : 0;
-    for (int k = 0; k < 8; ++k) { if ((m >> (bank + k) & 1) && !(lastMask >> (bank + k) & 1)) flash[k] = 4; if (flash[k] > 0) flash[k]--; }
+    const int bank = proc.padBank.load() * 8; int m = 0;
+    for (int k = 0; k < 8; ++k) if (proc.isActive(bank + k)) m |= 1 << k;
+    for (int k = 0; k < 8; ++k) { if ((m >> k & 1) && !(lastMask >> k & 1)) flash[k] = 4; if (flash[k] > 0) flash[k]--; }
     lastMask = m;
     if (overrideTicks > 0 && --overrideTicks == 0) overrideText.clear();
     repaint();
@@ -85,24 +86,25 @@ void Faceplate::mouseDown(const juce::MouseEvent& e) {
 void Faceplate::mouseDrag(const juce::MouseEvent& e) { if (dragKnob) proc.setValue("master", juce::jlimit(0.f, 1.f, masterStart + (dragStart - e.position.y) / 150.f)); }
 void Faceplate::mouseUp(const juce::MouseEvent&) { dragKnob = false; held.clear(); }
 void Faceplate::press(const juce::String& w) {
-    const int mode = (int) proc.value("seqMode"), cur = proc.currentPad.load();
+    const int mode = (int) proc.value("seqMode"), cur = proc.currentPad.load(), curP = TomProcessor::paramPad(cur);
     auto say = [&](const juce::String& s) { if (onMessage) onMessage(s); };
     auto setNum = [&](int v) {
         if (mode == 1) proc.setValue("pattern", (float) juce::jlimit(0, 99, v));
         else if (mode == 2) proc.setValue("song", (float) juce::jlimit(0, 99, v));
-        else proc.setValue(pid(cur, "tune"), (float) juce::jlimit(0, 31, v));
+        else proc.setValue(pid(curP, "tune"), (float) juce::jlimit(0, 31, v));
     };
-    const int curNum = mode == 1 ? (int) proc.value("pattern") : mode == 2 ? (int) proc.value("song") : (int) proc.value(pid(cur, "tune"));
-    if (w.startsWith("pad")) { const int k = w.getLastCharacters(1).getIntValue(), pad = (proc.cartPads.load() ? 8 : 0) + k; proc.currentPad = pad; proc.hitPad(pad); flash[k] = 4; say(proc.padName(pad).isEmpty() ? "No sound on this pad: import carts in the Carts tab" : proc.padName(pad)); }
+    const int curNum = mode == 1 ? (int) proc.value("pattern") : mode == 2 ? (int) proc.value("song") : (int) proc.value(pid(curP, "tune"));
+    if (w.startsWith("pad")) { const int k = w.getLastCharacters(1).getIntValue(), pad = proc.padBank.load() * 8 + k; proc.currentPad = pad; proc.hitPad(pad); flash[k] = 4; say(proc.instName(pad).isEmpty() ? "No sound on this pad: import carts in the Carts tab" : "Bank " + juce::String(pad >> 3).paddedLeft('0', 2) + ": " + proc.instName(pad)); }
     else if (w == "pattern") { proc.setValue("seqMode", 1); say("Pattern mode: keypad picks the pattern, Start/Stop plays it"); }
     else if (w == "song") { proc.setValue("seqMode", 2); say("Song mode: keypad picks the song"); }
     else if (w == "control") { proc.setValue("seqMode", 0); say("Control: keypad sets the tuning (0-31) of the last pad you played"); }
     else if (w == "start") { if (mode == 0) proc.setValue("seqMode", 1); proc.internalPlay = !proc.internalPlay.load(); say(proc.internalPlay.load() ? "Playing on the TOM's own clock (the host's transport takes over when it plays)" : "Stopped"); }
-    else if (w == "cart") { proc.cartPads = !proc.cartPads.load(); say(proc.cartPads.load() ? "Pads play the cartridge" : "Pads play the internal sounds"); }
-    else if (w == "reverse") { proc.setValue(pid(cur, "rev"), proc.value(pid(cur, "rev")) > 0.5f ? 0.f : 1.f); say(proc.padName(cur) + (proc.value(pid(cur, "rev")) > 0.5f ? " reversed" : " forward")); }
+    else if (w == "cart") { proc.nextBank(1); const int b = proc.padBank.load(); overrideText = juce::String(b).paddedLeft('0', 2); overrideTicks = 36;
+        say("Bank " + juce::String(b).paddedLeft('0', 2) + " of " + juce::String(proc.numBanks()) + ": " + proc.bankName(b) + " (all cartridges are loaded; Cartridge steps through them)"); }
+    else if (w == "reverse") { proc.setValue(pid(curP, "rev"), proc.value(pid(curP, "rev")) > 0.5f ? 0.f : 1.f); say(proc.instName(cur) + (proc.value(pid(curP, "rev")) > 0.5f ? " reversed" : " forward")); }
     else if (w == "tup" || w == "tdown") { const int t = juce::jlimit(40, 240, (int) proc.value("tempo") + (w == "tup" ? 1 : -1)); proc.setValue("tempo", (float) t);
         overrideText = juce::String(t % 100).paddedLeft('0', 2) + (t >= 100 ? "." : ""); overrideTicks = 36; say("Tempo " + juce::String(t)); }
-    else if (w == "up" || w == "down") { const int p = (cur + (w == "up" ? 15 : 1)) % 16; proc.currentPad = p; say("Instrument " + juce::String(p + 1) + ": " + proc.padName(p)); }
+    else if (w == "up" || w == "down") { const int p = proc.padBank.load() * 8 + ((cur & 7) + (w == "up" ? 7 : 1)) % 8; proc.currentPad = p; say("Instrument " + juce::String((p & 7) + 1) + ": " + proc.instName(p)); }
     else if (w == "<" || w == ">") setNum(curNum + (w == ">" ? 1 : -1));
     else { entry += w; if (entry.length() >= 2) { setNum(entry.getIntValue()); entry.clear(); } }
     repaint();
@@ -114,8 +116,8 @@ struct TomEditor::CartModel : juce::ListBoxModel {
     int getNumRows() override { return (int) p.carts().size(); }
     void paintListBoxItem(int row, juce::Graphics& g, int w, int h, bool sel) override {
         if (row >= (int) p.carts().size()) return; const auto& c = p.carts()[(size_t) row];
-        if (sel) g.fillAll(ACC.withAlpha(0.35f)); else if (row == p.cartIndex()) g.fillAll(juce::Colours::white.withAlpha(0.06f));
-        g.setColour(INK); g.setFont(14.f); g.drawText(juce::String(row).paddedLeft('0', 2) + "  " + juce::String(c.name) + (row == p.cartIndex() ? "  (cart pads)" : ""), 8, 0, w / 2, h, juce::Justification::centredLeft);
+        if (sel) g.fillAll(ACC.withAlpha(0.35f)); else if (p.bankOfCart(row) == p.padBank.load()) g.fillAll(juce::Colours::white.withAlpha(0.06f));
+        g.setColour(INK); g.setFont(14.f); const int b = p.bankOfCart(row); g.drawText((b >= 0 ? "bank " + juce::String(b).paddedLeft('0', 2) : juce::String("    -  ")) + "  " + juce::String(c.name) + (b >= 0 && b == p.padBank.load() ? "  (on the pads)" : ""), 8, 0, w / 2, h, juce::Justification::centredLeft);
         juce::String s; for (auto& x : c.sounds) s << juce::String(x.name) << " " << (int) x.bytes.size() << "  ";
         g.setColour(DIM); g.setFont(12.f); g.drawText(s, w / 2, 0, w / 2 - 8, h, juce::Justification::centredLeft);
     }
@@ -143,20 +145,22 @@ void TomEditor::resized() {
     tabs.setBounds(r.reduced(4));
 }
 void TomEditor::timerCallback() {
-    if ((int) proc.carts().size() != lastCarts) refreshCarts();
+    if ((int) proc.carts().size() != lastCarts || proc.padBank.load() != lastBank || proc.cartBank.load() != lastCartBank) refreshCarts();
     if (projLabel) projLabel->setText("Project: " + proc.projectName(), juce::dontSendNotification);
 }
 void TomEditor::refreshCarts() {
     lastCarts = (int) proc.carts().size();
-    if (cartBox) { cartBox->clear(juce::dontSendNotification); int k = 1; for (auto& c : proc.carts()) cartBox->addItem(juce::String(k - 1).paddedLeft('0', 2) + " " + juce::String(c.name) + " (" + juce::String((int) c.sounds.size()) + ")", k++);
-        cartBox->setSelectedId(proc.cartIndex() + 1, juce::dontSendNotification); }
-    for (int i = 0; i < 16; ++i) if (soundBoxes[(size_t) i]) fillSoundBox(*soundBoxes[(size_t) i], i);
+    if (cartBox) { cartBox->clear(juce::dontSendNotification); for (int b = 0; b < proc.numBanks(); ++b) cartBox->addItem(juce::String(b).paddedLeft('0', 2) + " " + proc.bankName(b), b + 1);
+        cartBox->setSelectedId(proc.padBank.load() + 1, juce::dontSendNotification); }
+    lastBank = proc.padBank.load(); lastCartBank = proc.cartBank.load();
+    for (int i = 0; i < 16; ++i) if (soundBoxes[(size_t) i]) fillSoundBox(*soundBoxes[(size_t) i], rowInst(i));
+    for (int i = 8; i < 16; ++i) if (rowLabels[(size_t) i]) rowLabels[(size_t) i]->setText("B" + juce::String(proc.cartBank.load()).paddedLeft('0', 2) + " " + juce::String(i - 7), juce::dontSendNotification);
     if (cartList) { cartList->updateContent(); cartList->repaint(); }
 }
-void TomEditor::fillSoundBox(juce::ComboBox& b, int pad) {
+void TomEditor::fillSoundBox(juce::ComboBox& b, int inst) {
     b.clear(juce::dontSendNotification);
-    b.addItem(pad < 8 ? "Default (internal " + juce::String(pad + 1) + ")" : "Default (cartridge " + juce::String(pad - 7) + ")", 1);
-    int id = 2, selected = 1; const auto src = proc.padSource(pad);
+    b.addItem(inst < 8 ? "Default (internal " + juce::String(inst + 1) + ")" : "Default (bank " + juce::String(inst >> 3) + " pad " + juce::String((inst & 7) + 1) + ")", 1);
+    int id = 2, selected = 1; const auto src = proc.instSource(inst);
     for (auto& c : proc.carts()) { b.addSectionHeading(juce::String(c.name));
         for (size_t k = 0; k < c.sounds.size(); ++k) { const auto s = juce::String(c.id) + "/" + juce::String((int) k); if (s == src) selected = id; b.addItem(juce::String(c.sounds[k].name) + "  " + juce::String((int) c.sounds[k].bytes.size()) + " B", id++); } }
     b.setSelectedId(selected, juce::dontSendNotification);
@@ -175,16 +179,16 @@ juce::Component* TomEditor::makeKit() {
     kit->setSelectedId(proc.getCurrentProgram() + 1, juce::dontSendNotification); kit->onChange = [this, kit] { proc.setCurrentProgram(kit->getSelectedId() - 1); };
     kit->setBounds(60, 6, 200, 24); box->addAndMakeVisible(kit);
     auto* kl = new juce::Label({}, "Kit"); owned.add(kl); kl->setBounds(6, 6, 50, 24); box->addAndMakeVisible(kl);
-    cartBox = new juce::ComboBox(); owned.add(cartBox); cartBox->onChange = [this] { proc.selectCart(cartBox->getSelectedId() - 1); refreshCarts(); };
+    cartBox = new juce::ComboBox(); owned.add(cartBox); cartBox->onChange = [this] { proc.setPadBank(cartBox->getSelectedId() - 1); refreshCarts(); };
     cartBox->setBounds(360, 6, 300, 24); box->addAndMakeVisible(cartBox);
-    auto* cl = new juce::Label({}, "Cartridge"); owned.add(cl); cl->setBounds(280, 6, 80, 24); box->addAndMakeVisible(cl);
+    auto* cl = new juce::Label({}, "Bank"); owned.add(cl); cl->setBounds(280, 6, 80, 24); box->addAndMakeVisible(cl);
     for (int i = 0; i < 16; ++i) {
         const int y = 40 + i * 30;
-        auto* l = new juce::Label({}, (i < 8 ? "Pad " + juce::String(i + 1) : "Cart " + juce::String(i - 7))); owned.add(l); l->setBounds(4, y, 56, 24); box->addAndMakeVisible(l);
+        auto* l = new juce::Label({}, (i < 8 ? "Pad " + juce::String(i + 1) : "Cart " + juce::String(i - 7))); owned.add(l); l->setBounds(4, y, 56, 24); box->addAndMakeVisible(l); rowLabels[(size_t) i] = l;
         auto* sb = new juce::ComboBox(); owned.add(sb); soundBoxes[(size_t) i] = sb; sb->setBounds(60, y, 220, 24); box->addAndMakeVisible(sb);
         sb->onChange = [this, sb, i] { const int id = sb->getSelectedId(); juce::String src; int k = 2;
             for (auto& c : proc.carts()) for (size_t s = 0; s < c.sounds.size(); ++s, ++k) if (k == id) src = juce::String(c.id) + "/" + juce::String((int) s);
-            proc.setPadSource(i, src); proc.hitPad(i); };
+            proc.setInstSource(rowInst(i), src); proc.hitPad(rowInst(i)); };
         auto add = [&](const char* what, int x, int w) { auto* s = new juce::Slider(juce::Slider::LinearHorizontal, juce::Slider::TextBoxLeft); owned.add(s);
             const bool send = what[0] == 'r' || what[0] == 't' && what[1] == 's';
             s->setTextBoxStyle(juce::Slider::TextBoxLeft, false, send ? 42 : 34, 20); s->setBounds(x, y, w, 24); box->addAndMakeVisible(s);
@@ -196,7 +200,7 @@ juce::Component* TomEditor::makeKit() {
         auto* rv = new juce::ToggleButton("Rev"); owned.add(rv); rv->setBounds(610, y, 54, 24); box->addAndMakeVisible(rv);
         bAtt.add(new juce::AudioProcessorValueTreeState::ButtonAttachment(proc.apvts, pid(i, "rev"), *rv));
         add("rs", 666, 110); add("ts", 778, 110);
-        fillSoundBox(*sb, i);
+        fillSoundBox(*sb, rowInst(i));
     }
     refreshCarts();
     return vp;
@@ -258,8 +262,8 @@ juce::Component* TomEditor::makeCarts() {
     cartModel = std::make_unique<CartModel>(proc);
     cartList = new juce::ListBox("carts", cartModel.get()); owned.add(cartList); cartList->setRowHeight(24); cartList->setBounds(8, 44, 880, 250);
     cartList->setColour(juce::ListBox::backgroundColourId, BG); box->addAndMakeVisible(cartList);
-    auto* use = new juce::TextButton("Use on cart pads"); owned.add(use); use->setBounds(256, 8, 140, 28); box->addAndMakeVisible(use);
-    use->onClick = [this] { proc.selectCart(cartList->getSelectedRow()); proc.cartPads = true; refreshCarts(); };
+    auto* use = new juce::TextButton("Put on the pads"); owned.add(use); use->setBounds(256, 8, 140, 28); box->addAndMakeVisible(use);
+    use->onClick = [this] { proc.setPadBank(proc.bankOfCart(cartList->getSelectedRow())); refreshCarts(); say("Bank " + juce::String(proc.padBank.load()) + " on the pads: " + proc.bankName(proc.padBank.load())); };
     auto* rm = new juce::TextButton("Remove"); owned.add(rm); rm->setBounds(402, 8, 90, 28); box->addAndMakeVisible(rm);
     rm->onClick = [this] { proc.removeCart(cartList->getSelectedRow()); refreshCarts(); };
     auto* ex = new juce::TextButton("Save cart .bin"); owned.add(ex); ex->setBounds(498, 8, 120, 28); box->addAndMakeVisible(ex);
@@ -268,6 +272,7 @@ juce::Component* TomEditor::makeCarts() {
     kp->onClick = [this] { juce::String err; auto mb = proc.cartImage({0, 1, 2, 3, 4, 5, 6, 7}, err); if (err.isNotEmpty()) say(err); else saveBytes(mb, "tom-kit.bin"); };
     auto* note = new juce::Label({}, "Accepted: the TOM v1.6 zip, TOM16.bin, 64 KB carts (CS6 + CS3), single 32 KB chip dumps (name them ...cs6 / ...cs3 to pair them), banks of 64 KB carts, "
         "Intel HEX, headerless raw sound dumps, and samples (WAV, AIFF, FLAC, MP3, OGG) which are resampled to the voice clock and encoded with the AM6070 law into a real cart image. "
+        "Every cartridge is loaded at once as a bank (00 internal, 01.. the carts): the Cartridge button, MIDI CC0 or the Bank menu picks the bank on the pads, and MIDI can put bank n on channel n + 1. "
         "Everything imported is saved inside your song. Nothing is synthesized: without carts the TOM is silent."); owned.add(note);
     note->setColour(juce::Label::textColourId, DIM); note->setJustificationType(juce::Justification::topLeft); note->setBounds(8, 300, 880, 70); box->addAndMakeVisible(note);
     return box;

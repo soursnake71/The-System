@@ -46,6 +46,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout TomProcessor::layout() {
     I("pattern", "Pattern", 0, 99, 0); I("song", "Song", 0, 99, 0);
     F("tempo", "Tempo (own clock)", 40, 240, 120, 1, "BPM");
     B("followHost", "Follow host transport", true); B("notesOut", "MIDI notes out", true);
+    B("bankCh", "Banks on MIDI channels", false);
     return {v.begin(), v.end()};
 }
 
@@ -53,6 +54,7 @@ TomProcessor::TomProcessor()
     : AudioProcessor(BusesProperties().withOutput("Output", juce::AudioChannelSet::stereo(), true)),
       apvts(*this, nullptr, "TOM", layout()) {
     pendingHits.reserve(512);
+    for (int b = 0; b < MAXB; ++b) bankMap[(size_t) b] = b;
     loadProjectJson(juce::JSON::parse(juce::String(DEMO_PROJECT)));
     projName = "Demo patterns";
 }
@@ -64,7 +66,7 @@ bool TomProcessor::isBusesLayoutSupported(const BusesLayout& l) const {
 
 void TomProcessor::prepareToPlay(double sampleRate, int) {
     sr = sampleRate; engine = std::make_unique<Engine>(sr); first = true;
-    for (int i = 0; i < 16; ++i) engine->setSound(i, padBytes[(size_t) i]);
+    for (int i = 0; i < MAXI; ++i) engine->setSound(i, instBytes[(size_t) i]);
     soundsPending = false;
 }
 
@@ -92,37 +94,75 @@ void TomProcessor::applyTcPreset(int i) {
 }
 
 /* ---------------- carts and sounds ---------------- */
+static const rom::Cart* internalOf(const std::vector<rom::Cart>& cl) {
+    for (auto& c : cl) if (c.file == "TOMinbth") return &c;
+    return cl.empty() ? nullptr : &cl[0];
+}
 void TomProcessor::rebuildCarts() {
     cartList = rom::build(files, names);
-    const rom::Cart* internal = nullptr; for (auto& c : cartList) if (c.file == "TOMinbth") { internal = &c; break; }
-    if (!internal && !cartList.empty()) internal = &cartList[0];
-    bool ok = false; for (auto& c : cartList) if (c.id == cartId && &c != internal) ok = true;
-    if (!ok) { cartId.clear(); for (auto& c : cartList) if (&c != internal) { cartId = c.id; break; } }
-    assignSounds();
+    syncBanks(); mapProjectBanks(); assignSounds();
 }
-int TomProcessor::cartIndex() const { for (size_t i = 0; i < cartList.size(); ++i) if (cartList[i].id == cartId) return (int) i; return -1; }
-void TomProcessor::selectCart(int index) { if (index >= 0 && index < (int) cartList.size()) { cartId = cartList[(size_t) index].id; assignSounds(); } }
-void TomProcessor::setPadSource(int pad, const juce::String& src) { padSrc[(size_t) juce::jlimit(0, 15, pad)] = src; assignSounds(); }
-
+// every cart gets a bank, in a fixed order kept in the state so patterns keep their sounds
+void TomProcessor::syncBanks() {
+    const auto* ic = internalOf(cartList);
+    if (bankIds.empty()) bankIds.push_back(ic ? ic->id : std::string());
+    if (ic) bankIds[0] = ic->id;
+    for (auto& c : cartList) if (&c != ic && std::find(bankIds.begin(), bankIds.end(), c.id) == bankIds.end() && (int) bankIds.size() < MAXB) bankIds.push_back(c.id);
+    if (padBank.load() >= numBanks()) padBank = 0;
+    if (cartBank.load() < 1 || cartBank.load() >= numBanks()) cartBank = 1;
+}
+static const rom::Cart* cartWithId(const std::vector<rom::Cart>& cl, const std::string& id) { for (auto& c : cl) if (c.id == id) return &c; return nullptr; }
+juce::String TomProcessor::bankName(int b) const {
+    if (b == 0) return "Internal";
+    if (b < 0 || b >= (int) bankIds.size()) return "empty";
+    if (auto* c = cartWithId(cartList, bankIds[(size_t) b])) return juce::String(c->name);
+    return "missing cart";
+}
+int TomProcessor::bankOfCart(int cartIndex) const {
+    if (cartIndex < 0 || cartIndex >= (int) cartList.size()) return -1;
+    const auto& id = cartList[(size_t) cartIndex].id;
+    for (size_t b = 0; b < bankIds.size(); ++b) if (bankIds[b] == id) return (int) b;
+    return -1;
+}
+int TomProcessor::cartIndex() const {
+    const int b = cartBank.load(); if (b <= 0 || b >= (int) bankIds.size()) return -1;
+    for (size_t i = 0; i < cartList.size(); ++i) if (cartList[i].id == bankIds[(size_t) b]) return (int) i;
+    return -1;
+}
+void TomProcessor::setPadBank(int b) { if (b < 0 || b >= numBanks()) return; padBank = b; if (b > 0) cartBank = b; }
+void TomProcessor::setInstSource(int i, const juce::String& src) { if (i < 0 || i >= MAXI) return; if (src.isEmpty()) srcMap.erase(i); else srcMap[i] = src; assignSounds(); }
+// a web-app project names its banks by cart id and name: find the same carts here
+void TomProcessor::mapProjectBanks() {
+    for (int b = 0; b < MAXB; ++b) {
+        int to = b < numBanks() ? b : -1;
+        if (b == 0) to = 0;
+        else if (b < (int) projBankIds.size()) {
+            to = -1;
+            for (size_t k = 1; k < bankIds.size(); ++k) if (bankIds[k] == projBankIds[(size_t) b]) to = (int) k;
+            if (to < 0 && b < (int) projBankNames.size()) for (int k = 1; k < numBanks(); ++k) if (bankName(k) == juce::String(projBankNames[(size_t) b])) to = k;
+            if (to < 0 && projBankIds[(size_t) b].empty() && b < numBanks()) to = b;
+        }
+        bankMap[(size_t) b] = to;
+    }
+}
 void TomProcessor::assignSounds() {
-    const rom::Cart* internal = nullptr; for (auto& c : cartList) if (c.file == "TOMinbth") { internal = &c; break; }
-    if (!internal && !cartList.empty()) internal = &cartList[0];
-    const rom::Cart* cur = nullptr; for (auto& c : cartList) if (c.id == cartId && &c != internal) cur = &c;
-    for (int i = 0; i < 16; ++i) {
+    const auto* ic = internalOf(cartList);
+    for (int i = 0; i < MAXI; ++i) {
         const rom::Sound* s = nullptr; juce::String nm;
-        const auto src = padSrc[(size_t) i];
-        if (src.isNotEmpty()) {
-            const int k = src.lastIndexOfChar('/'); const auto id = src.substring(0, k).toStdString(); const int si = src.substring(k + 1).getIntValue();
-            for (auto& c : cartList) if (c.id == id && si >= 0 && si < (int) c.sounds.size()) { s = &c.sounds[(size_t) si]; nm = s->name; }
+        auto it = srcMap.find(i);
+        if (it != srcMap.end()) {
+            const auto src = it->second; const int k = src.lastIndexOfChar('/'); const int si = src.substring(k + 1).getIntValue();
+            if (auto* c = cartWithId(cartList, src.substring(0, k).toStdString()); c && si >= 0 && si < (int) c->sounds.size()) { s = &c->sounds[(size_t) si]; nm = s->name; }
         }
-        if (!s) {
-            const rom::Cart* c = i < 8 ? internal : cur;
-            if (c && (i & 7) < (int) c->sounds.size()) { s = &c->sounds[(size_t) (i & 7)]; nm = i < 8 || c->user || c->raw ? juce::String(s->name) : juce::String(c->name).replace("SCI ", "").replace("Drumware ", "") + " " + juce::String((i & 7) + 1); }
+        const int b = i >> 3;
+        if (!s && b < numBanks()) {
+            const rom::Cart* c = b == 0 ? ic : cartWithId(cartList, bankIds[(size_t) b]);
+            if (c && (i & 7) < (int) c->sounds.size()) { s = &c->sounds[(size_t) (i & 7)]; nm = b == 0 || c->user || c->raw ? juce::String(s->name) : juce::String(c->name).replace("SCI ", "").replace("Drumware ", "") + " " + juce::String((i & 7) + 1); }
         }
-        padBytes[(size_t) i] = s ? s->bytes : std::vector<uint8_t>{}; padNames[(size_t) i] = nm;
+        instBytes[(size_t) i] = s ? s->bytes : std::vector<uint8_t>{}; instNames[(size_t) i] = nm;
     }
     const juce::SpinLock::ScopedLockType l(soundLock);
-    pendingSounds = padBytes; soundsPending = true;
+    pendingSounds = instBytes; soundsPending = true;
 }
 
 juce::String TomProcessor::importAudio(const juce::String& name, juce::AudioFormatReader& r) {
@@ -152,7 +192,7 @@ juce::String TomProcessor::importAudio(const juce::String& name, juce::AudioForm
     if (key.empty() || list.size() > 8 || !fits(list)) { key = "User cart " + std::to_string(maxN + 1) + ".bin"; list = {bytes}; nms = {nms.back()}; }
     files[key] = rom::makeCart(list);
     std::vector<std::string> meta = {juce::String(key).upToLastOccurrenceOf(".bin", false, false).toStdString()}; meta.insert(meta.end(), nms.begin(), nms.end());
-    names[key] = meta; cartId = key;
+    names[key] = meta; lastUserCart = key;
     return name;
 }
 
@@ -173,6 +213,7 @@ juce::String TomProcessor::importFiles(const juce::Array<juce::File>& list) {
         } else if (auto s = f.createInputStream()) takeBytes(f.getFileName(), *s);
     }
     rebuildCarts();
+    if (!lastUserCart.empty()) { for (size_t c = 0; c < cartList.size(); ++c) if (cartList[c].id == lastUserCart) setPadBank(bankOfCart((int) c)); lastUserCart.clear(); }
     // keep only the files that give a cartridge (a zip often holds the same carts twice: TOM16.bin and the single images)
     for (auto it = files.begin(); it != files.end();) {
         const juce::String k(it->first), b = k.fromLastOccurrenceOf("/", false, false).upToLastOccurrenceOf(".", false, false).toLowerCase();
@@ -204,8 +245,8 @@ void TomProcessor::removeCart(int index) {
     rebuildCarts();
 }
 
-juce::MemoryBlock TomProcessor::cartImage(const std::vector<int>& pads, juce::String& err) const {
-    std::vector<std::vector<uint8_t>> l; for (int p : pads) if (!padBytes[(size_t) p].empty()) l.push_back(padBytes[(size_t) p]);
+juce::MemoryBlock TomProcessor::cartImage(const std::vector<int>& insts, juce::String& err) const {
+    std::vector<std::vector<uint8_t>> l; for (int i : insts) if (instHasSound(i)) l.push_back(instBytes[(size_t) i]);
     if (l.empty()) { err = "No sounds on those pads"; return {}; }
     try { auto img = rom::makeCart(l); return juce::MemoryBlock(img.data(), img.size()); } catch (std::exception& e) { err = e.what(); return {}; }
 }
@@ -223,7 +264,7 @@ void TomProcessor::loadProjectJson(const juce::var& v) {
         auto& P = p.patterns[(size_t) i]; P.used = true; P.meas = juce::jlimit(1, 99, (int) x["meas"]);
         if (auto* s = x["sig"].getArray(); s && s->size() == 2) { P.sigN = juce::jlimit(1, 16, (int) (*s)[0]); P.sigD = juce::jlimit(1, 16, (int) (*s)[1]); }
         if (auto* ev = x["ev"].getArray()) for (auto& e : *ev) {
-            Ev q; q.t = (int) e["t"]; q.i = juce::jlimit(0, 15, (int) e["i"]); q.l = e.hasProperty("l") ? juce::jlimit(0, 7, (int) e["l"]) : 7;
+            Ev q; q.t = (int) e["t"]; q.i = juce::jlimit(0, MAXI - 1, (int) e["i"]); q.l = e.hasProperty("l") ? juce::jlimit(0, 7, (int) e["l"]) : 7;
             if (e.hasProperty("tn")) q.tn = (int) e["tn"]; if (e.hasProperty("p")) q.p = (int) e["p"]; if (e.hasProperty("r")) q.r = (bool) e["r"] ? 1 : 0;
             P.ev.push_back(q);
         }
@@ -239,15 +280,21 @@ void TomProcessor::loadProjectJson(const juce::var& v) {
         }
     }
     // a full web-app project also carries its kit, tempo and pad sounds
-    if (auto* kit = v["kit"].getArray()) for (int i = 0; i < juce::jmin(16, kit->size()); ++i) {
-        const auto& k = (*kit)[i];
+    if (auto* kit = v["kit"].getArray()) for (int i = 0; i < juce::jmin(MAXI, kit->size()); ++i) {
+        const auto& k = (*kit)[i]; if (!k.isObject()) continue;
+        if (k.hasProperty("src") && k["src"].toString().isNotEmpty()) srcMap[i] = k["src"].toString();
+        if (i >= 16) continue;
         if (k.hasProperty("tn")) setValue(pid(i, "tune"), (float) (int) k["tn"]); if (k.hasProperty("vol")) setValue(pid(i, "vol"), (float) (int) k["vol"]);
         if (k.hasProperty("pan")) setValue(pid(i, "pan"), (float) (int) k["pan"]); if (k.hasProperty("rev")) setValue(pid(i, "rev"), (bool) k["rev"] ? 1.f : 0.f);
         if (k.hasProperty("rs")) setValue(pid(i, "rs"), (float) (double) k["rs"]); if (k.hasProperty("ts")) setValue(pid(i, "ts"), (float) (double) k["ts"]);
-        if (k.hasProperty("src")) padSrc[(size_t) i] = k["src"].toString();
     }
     if (v.hasProperty("tempo")) setValue("tempo", (float) (double) v["tempo"]);
-    if (v.hasProperty("cartId") && v["cartId"].toString().isNotEmpty()) cartId = v["cartId"].toString().toStdString();
+    // the banks the project was made with (projects from before banks had one cart on pads 9-16)
+    projBankIds.clear(); projBankNames.clear();
+    if (auto* b = v["banks"].getArray()) for (auto& x : *b) projBankIds.push_back(x.toString().toStdString());
+    else if (v.hasProperty("cartId")) projBankIds = {std::string(), v["cartId"].toString().toStdString()};
+    if (auto* b = v["bankNames"].getArray()) for (auto& x : *b) projBankNames.push_back(x.toString().toStdString());
+    mapProjectBanks();
     { const juce::SpinLock::ScopedLockType l(seqLock); proj = std::move(p); }
     if (v.hasProperty("kit")) assignSounds();
     rebuildTimeline();
@@ -265,8 +312,9 @@ void TomProcessor::rebuildTimeline() {
 }
 
 /* ---------------- audio ---------------- */
-Hit TomProcessor::makeHit(int pad, int l, int tn, int p, int r) const {
-    Hit h; h.i = pad;
+Hit TomProcessor::makeHit(int inst, int l, int tn, int p, int r) const {
+    const int pad = paramPad(inst);
+    Hit h; h.i = inst;
     h.l = l >= 0 ? l : (int) value(pid(pad, "vol"));
     h.tn = tn >= 0 ? tn : (int) value(pid(pad, "tune"));
     h.p = p >= 0 ? p : (int) value(pid(pad, "pan"));
@@ -274,28 +322,36 @@ Hit TomProcessor::makeHit(int pad, int l, int tn, int p, int r) const {
     h.rs = value(pid(pad, "rs")); h.ts = value(pid(pad, "ts"));
     return h;
 }
-void TomProcessor::play(int pad, const Hit& h, int offset, juce::MidiBuffer& out) {
+void TomProcessor::play(int inst, const Hit& h, int offset, juce::MidiBuffer& out) {
     pendingHits.push_back({offset, h});
     if (value("notesOut") > 0.5f) {
-        const int ch = (int) value("midiCh") == 0 ? 10 : (int) value("midiCh");
-        out.addEvent(juce::MidiMessage::noteOn(ch, OUT_NOTE[pad], (juce::uint8) juce::jmin(127, (h.l + 1) * 16 - 1)), offset);
-        out.addEvent(juce::MidiMessage::noteOff(ch, OUT_NOTE[pad]), offset + 1);
+        // banks on channels: bank n goes out on channel n + 1
+        const int ch = value("bankCh") > 0.5f ? juce::jlimit(1, 16, (inst >> 3) + 1) : (int) value("midiCh") == 0 ? 10 : (int) value("midiCh");
+        const int note = OUT_NOTE[paramPad(inst)];
+        out.addEvent(juce::MidiMessage::noteOn(ch, note, (juce::uint8) juce::jmin(127, (h.l + 1) * 16 - 1)), offset);
+        out.addEvent(juce::MidiMessage::noteOff(ch, note), offset + 1);
     }
 }
 void TomProcessor::midiIn(const juce::MidiMessage& m, int offset, juce::MidiBuffer& out) {
     const int ch = (int) value("midiCh");
-    if (ch > 0 && m.getChannel() != ch && !m.isSysEx()) return;
-    const int cur = currentPad.load();
+    const bool byCh = value("bankCh") > 0.5f && (m.isNoteOn() || m.isNoteOff());
+    if (ch > 0 && m.getChannel() != ch && !m.isSysEx() && !byCh) return;
+    const int cur = currentPad.load(), curP = paramPad(cur);
     if (m.isNoteOn()) {
         const int n = m.getNoteNumber(); int l = (m.getVelocity() >> 4) & 7; if (l < 7) l++;     // firmware 0x2367
-        if (NOTE_MAP[n] >= 0) { currentPad = NOTE_MAP[n]; play(NOTE_MAP[n], makeHit(NOTE_MAP[n], l), offset, out); return; }
-        if (n == 61) { setValue(pid(cur, "rev"), value(pid(cur, "rev")) > 0.5f ? 0.f : 1.f); return; }
-        if (n >= 62 && n <= 64) { setValue(pid(cur, "pan"), (float) (n - 62)); return; }
+        if (NOTE_MAP[n] >= 0) {
+            // firmware voices 0-7 are the internal set, 8-15 the cartridge bank (or bank n on channel n + 1)
+            const int v = NOTE_MAP[n], b = byCh ? m.getChannel() - 1 : v < 8 ? 0 : cartBank.load(), i = byCh ? b * 8 + (v & 7) : v < 8 ? v : b * 8 + (v - 8);
+            if (b < numBanks()) { currentPad = i; play(i, makeHit(i, l), offset, out); }
+            return; }
+        if (n == 61) { setValue(pid(curP, "rev"), value(pid(curP, "rev")) > 0.5f ? 0.f : 1.f); return; }
+        if (n >= 62 && n <= 64) { setValue(pid(curP, "pan"), (float) (n - 62)); return; }
         if (n >= 65 && n <= 96) { play(cur, makeHit(cur, l, n - 65), offset, out); return; }
-    } else if (m.isPitchWheel()) setValue(pid(cur, "tune"), (float) juce::jlimit(0, 31, (int) std::lround(m.getPitchWheelValue() / 16383.0 * 31)));
+    } else if (m.isPitchWheel()) setValue(pid(curP, "tune"), (float) juce::jlimit(0, 31, (int) std::lround(m.getPitchWheelValue() / 16383.0 * 31)));
     else if (m.isProgramChange()) { setValue("pattern", (float) (m.getProgramChangeNumber() % 100)); timelineDirty = true; }
     else if (m.isController()) {
-        if (m.getControllerNumber() == 7) setValue("master", m.getControllerValue() / 127.f);
+        if (m.getControllerNumber() == 0 || m.getControllerNumber() == 32) setPadBank(m.getControllerValue());      // bank select
+        else if (m.getControllerNumber() == 7) setValue("master", m.getControllerValue() / 127.f);
         else if (m.getControllerNumber() == 120 || m.getControllerNumber() == 123) { if (engine) engine->panic(); }
     }
 }
@@ -307,7 +363,7 @@ void TomProcessor::processBlock(juce::AudioBuffer<float>& buf, juce::MidiBuffer&
     juce::ScopedNoDenormals nd;
     const int N = buf.getNumSamples();
     if (!engine) { buf.clear(); return; }
-    if (soundsPending.load()) { const juce::SpinLock::ScopedTryLockType l(soundLock); if (l.isLocked()) { for (int i = 0; i < 16; ++i) engine->setSound(i, std::move(pendingSounds[(size_t) i])); soundsPending = false; } }
+    if (soundsPending.load()) { const juce::SpinLock::ScopedTryLockType l(soundLock); if (l.isLocked()) { for (int i = 0; i < MAXI; ++i) engine->setSound(i, std::move(pendingSounds[(size_t) i])); soundsPending = false; } }
 
     // transport
     double bpm = value("tempo"), hostTicks = -1; bool hostPlaying = false;
@@ -356,7 +412,10 @@ void TomProcessor::processBlock(juce::AudioBuffer<float>& buf, juce::MidiBuffer&
                 timeline.collect(proj, t0, t0 + perSample * N, [&](double dt, const Ev& ev, int vol, int) {
                     const int off = juce::jlimit(0, N - 1, (int) std::floor(dt / perSample));
                     int lv = ev.l; if (vol < 7) lv = (int) std::lround(lv * (vol + 1) / 8.0);
-                    play(ev.i, makeHit(ev.i, lv, ev.tn, ev.p, ev.r), off, out);
+                    const int b = ev.i >> 3 < MAXB ? bankMap[(size_t) (ev.i >> 3)].load() : -1;
+                    if (b < 0) return;
+                    const int inst = b * 8 + (ev.i & 7);
+                    play(inst, makeHit(inst, lv, ev.tn, ev.p, ev.r), off, out);
                 });
                 playingPattern = timeline.patternAt(t0); position = t0;
             }
@@ -376,7 +435,7 @@ void TomProcessor::processBlock(juce::AudioBuffer<float>& buf, juce::MidiBuffer&
         pos += len;
     }
     for (int c = 2; c < buf.getNumChannels(); ++c) buf.clear(c, 0, N);
-    activeMask = engine->activeMask();
+    { uint32_t bits[8]; engine->active(bits); for (int k = 0; k < 8; ++k) activeBits[(size_t) k] = bits[k]; }
     midi.swapWith(out);
 }
 
@@ -384,8 +443,9 @@ void TomProcessor::processBlock(juce::AudioBuffer<float>& buf, juce::MidiBuffer&
 void TomProcessor::getStateInformation(juce::MemoryBlock& dest) {
     auto st = apvts.copyState();
     juce::ValueTree x("TOMDATA");
-    x.setProperty("cartId", juce::String(cartId), nullptr); x.setProperty("program", program, nullptr);
-    juce::StringArray ps; for (auto& s : padSrc) ps.add(s); x.setProperty("padSrc", ps.joinIntoString("|"), nullptr);
+    x.setProperty("program", program, nullptr); x.setProperty("padBank", padBank.load(), nullptr); x.setProperty("cartBank", cartBank.load(), nullptr);
+    juce::StringArray bs; for (auto& b : bankIds) bs.add(juce::String(b)); x.setProperty("banks", bs.joinIntoString("|"), nullptr);
+    juce::StringArray ps; for (auto& [i, src] : srcMap) ps.add(juce::String(i) + "=" + src); x.setProperty("srcMap", ps.joinIntoString("|"), nullptr);
     x.setProperty("project", projJson, nullptr); x.setProperty("projectName", projName, nullptr);
     // imported carts and sounds travel with the song (compressed)
     juce::MemoryBlock raw; { juce::MemoryOutputStream mo(raw, false);
@@ -413,11 +473,12 @@ void TomProcessor::setStateInformation(const void* data, int size) {
         const int nn = in.isExhausted() ? 0 : in.readInt();
         for (int i = 0; i < nn && !in.isExhausted(); ++i) { const auto k = in.readString().toStdString(); const int n = in.readInt(); std::vector<std::string> v; for (int j = 0; j < n; ++j) v.push_back(in.readString().toStdString()); names[k] = v; }
     }
-    cartId = x["cartId"].toString().toStdString(); program = (int) x["program"];
-    juce::StringArray ps; ps.addTokens(x["padSrc"].toString(), "|", ""); for (int i = 0; i < 16; ++i) padSrc[(size_t) i] = i < ps.size() ? ps[i] : juce::String();
+    program = (int) x["program"];
+    bankIds.clear(); { juce::StringArray bs; bs.addTokens(x["banks"].toString(), "|", ""); for (auto& b : bs) bankIds.push_back(b.toStdString()); }
+    srcMap.clear(); { juce::StringArray ps; ps.addTokens(x["srcMap"].toString(), "|", ""); for (auto& e : ps) if (e.containsChar('=')) srcMap[e.upToFirstOccurrenceOf("=", false, false).getIntValue()] = e.fromFirstOccurrenceOf("=", false, false); }
     projJson = x["project"].toString(); projName = x["projectName"].toString();
-    if (projJson.isNotEmpty()) { const auto keepSrc = padSrc; loadProjectJson(juce::JSON::parse(projJson)); padSrc = keepSrc; }
-    rebuildCarts(); rebuildTimeline();
+    if (projJson.isNotEmpty()) { const auto keepSrc = srcMap; loadProjectJson(juce::JSON::parse(projJson)); srcMap = keepSrc; }
+    rebuildCarts(); padBank = juce::jlimit(0, numBanks() - 1, (int) x["padBank"]); cartBank = juce::jlimit(1, juce::jmax(1, numBanks() - 1), (int) x.getProperty("cartBank", 1)); rebuildTimeline();
 }
 
 juce::AudioProcessorEditor* TomProcessor::createEditor() { return new TomEditor(*this); }

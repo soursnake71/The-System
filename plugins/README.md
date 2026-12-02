@@ -29,4 +29,4 @@ loads the built .vst3 like a DAW).
 Omega TOM lives in `tom/`. `TomEngine.h` is a line-for-line port of the app's `tom/worklet.js`, `TomRom.h` of `tom/rom.js` (cart formats, AM6070 encode, cart images),
 and `Presets.inc` is generated from `tom/presets.js` by `node tom/tools/genpresets.mjs`. Tests: `node tom/tools/compare.mjs <build>/tom_test <cart.bin | --fixture> <dir>`
 (C++ against the worklet: bit-identical dry, within 3e-8 with the effects), `tom_proc_test` (imports, MIDI, sequencer, state), and `tools/hosttest` (`tom_host_test` loads the built .vst3).
-It ships with no sounds: it plays only the cartridges and samples you import. Builds and the Android APK: `.github/workflows/tom-release.yml`, release `tom-latest`.
+It ships with no sounds: it plays only the cartridges and samples you import. Every imported cartridge is a bank (00 internal, 01.. carts, up to 32): Cartridge, the Bank menu or MIDI CC0 picks the bank on the pads, the `bankCh` parameter puts bank n on MIDI channel n + 1, and web-app projects find their banks' carts by id or name. Builds and the Android APK: `.github/workflows/tom-release.yml`, release `tom-latest`.

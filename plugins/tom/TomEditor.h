@@ -52,9 +52,11 @@ private:
     juce::ComboBox* cartBox = nullptr; juce::ListBox* cartList = nullptr; juce::Label* projLabel = nullptr;
     juce::Component* makeKit(); juce::Component* makeFx(); juce::Component* makeSeq(); juce::Component* makeCarts();
     juce::Slider* knob(juce::Component& parent, const juce::String& id, const juce::String& label, juce::Rectangle<int> r);
-    void fillSoundBox(juce::ComboBox& b, int pad);
+    void fillSoundBox(juce::ComboBox& b, int inst);
     void importDialog(); void saveBytes(const juce::MemoryBlock& mb, const juce::String& name);
-    int lastCarts = -1;
+    int lastCarts = -1, lastBank = -1, lastCartBank = -1;
+    std::array<juce::Label*, 16> rowLabels {};
+    int rowInst(int row) const { return row < 8 ? row : proc.cartBank.load() * 8 + (row - 8); }
     struct CartModel;
     std::unique_ptr<CartModel> cartModel;
 };
