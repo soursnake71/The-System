@@ -164,7 +164,7 @@ preset list shows them too.
 
 ### Android
 Install `Taurus2000.apk`. Play the 13 on-screen pedals (C to C, multi-touch), or plug in a USB MIDI
-keyboard or pedalboard (Bluetooth MIDI works once paired). Turn the phone either way: upright, each page is shown in two stacked halves (same size controls) with big pedals underneath. Also shows on Android TV.
+keyboard or pedalboard (Bluetooth MIDI works once paired). Turn the phone either way: upright, the panel is shown whole across the width with tall pedals underneath (the FX, SEQ and MIDI pages stack their two parts). Also shows on Android TV.
 
 ## Building
 

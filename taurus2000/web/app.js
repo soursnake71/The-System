@@ -81,14 +81,15 @@ const noteOff = (n) => { send({ off: n }); midiOut([0x80 | outCh(), n, 0]); };
 const canvas = $('panel'), g = canvas.getContext('2d');
 const W = layout.width, H = layout.height;
 let scale = 1;
-// Upright phone: each page is cut in two where no control sits and the halves are stacked, so the
-// controls stay as big as they are sideways. (Panel: between ATTACK and SUSTAIN; the rack and the
-// sequencer down the middle; the MIDI page between the settings and the CC map.)
+// Upright phone: the panel is shown whole, shrunk to the width. The other pages are split in two
+// between their parts and stacked, so they stay usable: the rack's two units, the sequencer's two
+// rows of 8 steps, the MIDI page's settings and CC map.
 let portrait = false;
-const SPLIT = { panel: 680, rack: 750, seq: 750, midi: 690 };
+const SPLIT = { rack: 750, seq: 750, midi: 690 };
+const stacked = () => portrait && SPLIT[page] != null;
 const split = () => SPLIT[page] || 750;
-const viewW = () => portrait ? Math.max(split(), W - split()) : W;   // the canvas, in panel units
-const viewH = () => portrait ? H * 2 : H;
+const viewW = () => stacked() ? Math.max(split(), W - split()) : W;   // the canvas, in panel units
+const viewH = () => stacked() ? H * 2 : H;
 function fit() {
   const w = document.documentElement.clientWidth;
   portrait = window.innerHeight > window.innerWidth;
@@ -172,7 +173,7 @@ function drawLed(pos, k, color = [255, 40, 30]) {
 function roundRect(x, y, w, h, r) { g.beginPath(); g.roundRect ? g.roundRect(x, y, w, h, r) : g.rect(x, y, w, h); }
 
 function draw() {
-  if (!portrait) { g.setTransform(scale, 0, 0, scale, 0, 0); drawScene(); return; }
+  if (!stacked()) { g.setTransform(scale, 0, 0, scale, 0, 0); drawScene(); return; }
   const s = split();
   g.setTransform(1, 0, 0, 1, 0, 0); g.fillStyle = '#0d0d0e'; g.fillRect(0, 0, canvas.width, canvas.height);
   g.save(); g.setTransform(scale, 0, 0, scale, 0, 0); g.beginPath(); g.rect(0, 0, s, H); g.clip(); drawScene(); g.restore();
@@ -697,7 +698,7 @@ const pointerHalf = new Map();
 const toPanel = (e, half) => {
   const r = canvas.getBoundingClientRect();
   const x = (e.clientX - r.left) / r.width * viewW(), y = (e.clientY - r.top) / r.height * viewH();
-  if (!portrait) return [x, y];
+  if (!stacked()) return [x, y];
   const s = split();
   if (half == null) half = y < H ? 0 : 1;
   if (half === 0) return [x <= s ? x : -9999, y];
@@ -713,7 +714,7 @@ function hit(x, y) {
 }
 const drags = new Map();
 canvas.addEventListener('pointerdown', (e) => {
-  if (portrait) { const r = canvas.getBoundingClientRect(); pointerHalf.set(e.pointerId, (e.clientY - r.top) / r.height * viewH() < H ? 0 : 1); }
+  if (stacked()) { const r = canvas.getBoundingClientRect(); pointerHalf.set(e.pointerId, (e.clientY - r.top) / r.height * viewH() < H ? 0 : 1); }
   if (page === 'seq' || page === 'midi') {
     const [x, y] = toPanel(e);
     if ((page === 'seq' ? seqDown : midiDown)(e, x, y)) { e.preventDefault(); canvas.setPointerCapture(e.pointerId); }
@@ -768,7 +769,7 @@ function showPreset() {
 $('rnd').onclick = randomize;
 // the page buttons: FX (effects rack), SEQ (sequencer), MIDI; tap the lit one to go back to the panel
 const TABS = [['fx', 'rack'], ['seqb', 'seq'], ['midib', 'midi']];
-function setPage(pg) { page = page === pg ? 'panel' : pg; for (const [id, q] of TABS) $(id).classList.toggle('on', page === q); if (portrait) fit(); else draw(); }
+function setPage(pg) { page = page === pg ? 'panel' : pg; for (const [id, q] of TABS) $(id).classList.toggle('on', page === q); fit(); }
 for (const [id, q] of TABS) $(id).onclick = () => setPage(q);
 function openFxMenu(u) {
   const list = document.querySelector('#menu .list'); list.innerHTML = '';
