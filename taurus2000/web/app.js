@@ -81,15 +81,26 @@ const noteOff = (n) => { send({ off: n }); midiOut([0x80 | outCh(), n, 0]); };
 const canvas = $('panel'), g = canvas.getContext('2d');
 const W = layout.width, H = layout.height;
 let scale = 1;
+// Upright phone: each page is cut in two where no control sits and the halves are stacked, so the
+// controls stay as big as they are sideways. (Panel: between ATTACK and SUSTAIN; the rack and the
+// sequencer down the middle; the MIDI page between the settings and the CC map.)
+let portrait = false;
+const SPLIT = { panel: 680, rack: 750, seq: 750, midi: 690 };
+const split = () => SPLIT[page] || 750;
+const viewW = () => portrait ? Math.max(split(), W - split()) : W;   // the canvas, in panel units
+const viewH = () => portrait ? H * 2 : H;
 function fit() {
   const w = document.documentElement.clientWidth;
-  // keep room for the pedals: the panel takes at most ~58% of the height
-  const maxH = window.innerHeight * 0.58;
-  const cssW = Math.min(w, maxH * W / H);
-  canvas.style.width = cssW + 'px'; canvas.style.height = cssW * H / W + 'px'; canvas.style.margin = '0 auto';
+  portrait = window.innerHeight > window.innerWidth;
+  document.body.classList.toggle('portrait', portrait);
+  // keep room for the pedals: the panel takes at most ~58% of the height (60% upright)
+  const maxH = window.innerHeight * (portrait ? 0.6 : 0.58);
+  const VW = viewW(), VH = viewH();
+  const cssW = Math.min(w, maxH * VW / VH);
+  canvas.style.width = cssW + 'px'; canvas.style.height = cssW * VH / VW + 'px'; canvas.style.margin = '0 auto';
   const dpr = Math.min(devicePixelRatio || 1, 2);
-  canvas.width = Math.round(cssW * dpr); canvas.height = Math.round(cssW * H / W * dpr);
-  scale = canvas.width / W;
+  canvas.width = Math.round(cssW * dpr); canvas.height = Math.round(cssW * VH / VW * dpr);
+  scale = canvas.width / VW;
   draw(); layoutPedals();
 }
 const mode = () => Math.round(params[P.mode] * 3);
@@ -161,7 +172,13 @@ function drawLed(pos, k, color = [255, 40, 30]) {
 function roundRect(x, y, w, h, r) { g.beginPath(); g.roundRect ? g.roundRect(x, y, w, h, r) : g.rect(x, y, w, h); }
 
 function draw() {
-  g.setTransform(scale, 0, 0, scale, 0, 0);
+  if (!portrait) { g.setTransform(scale, 0, 0, scale, 0, 0); drawScene(); return; }
+  const s = split();
+  g.setTransform(1, 0, 0, 1, 0, 0); g.fillStyle = '#0d0d0e'; g.fillRect(0, 0, canvas.width, canvas.height);
+  g.save(); g.setTransform(scale, 0, 0, scale, 0, 0); g.beginPath(); g.rect(0, 0, s, H); g.clip(); drawScene(); g.restore();
+  g.save(); g.setTransform(scale, 0, 0, scale, -s * scale, H * scale); g.beginPath(); g.rect(s, 0, W - s, H); g.clip(); drawScene(); g.restore();
+}
+function drawScene() {
   if (page === 'rack') { drawRack(); return; }
   if (page === 'seq') { drawSeq(); return; }
   if (page === 'midi') { drawMidi(); return; }
@@ -433,7 +450,7 @@ function drawSeq() {
   const pages = Math.ceil(p.length / 16);
   for (let t = 0; t < 4; t++) pbtn([20 + t * 120, SQ.tabY, 110, SQ.tabH], `${t * 16 + 1}-${t * 16 + 16}`, t === view, undefined, 11, t >= pages);
   g.fillStyle = '#6a6a6e'; g.font = '11px Michroma, sans-serif'; g.textAlign = 'left';
-  g.fillText('TAP A STEP: ON / OFF  ·  DRAG UP / DOWN: NOTE  ·  ACCENT / TIE UNDER EACH STEP', 515, SQ.tabY + 19);
+  if (!portrait) g.fillText('TAP A STEP: ON / OFF  ·  DRAG UP / DOWN: NOTE  ·  ACCENT / TIE UNDER EACH STEP', 515, SQ.tabY + 19);
   // the steps
   for (let i = 0; i < 16; i++) {
     const s = view * 16 + i, x = cellX(i), active = s < p.length, [note, f] = p.steps[s];
@@ -674,7 +691,18 @@ function animate() {
 window.addEventListener('contextmenu', (e) => e.preventDefault());
 
 // ---------- touching the panel ----------
-const toPanel = (e) => { const r = canvas.getBoundingClientRect(); return [(e.clientX - r.left) / r.width * W, (e.clientY - r.top) / r.height * H]; };
+// screen -> panel units. Upright, the lower half is the panel's right-hand part; a drag keeps the
+// half it started in, so a knob turned past the middle doesn't jump.
+const pointerHalf = new Map();
+const toPanel = (e, half) => {
+  const r = canvas.getBoundingClientRect();
+  const x = (e.clientX - r.left) / r.width * viewW(), y = (e.clientY - r.top) / r.height * viewH();
+  if (!portrait) return [x, y];
+  const s = split();
+  if (half == null) half = y < H ? 0 : 1;
+  if (half === 0) return [x <= s ? x : -9999, y];
+  return [x + s, y - H];
+};
 function hit(x, y) {
   for (const [n, k] of Object.entries(layout.knobs)) if (Math.hypot(x - k.pos[0], y - k.pos[1]) < k.r * 1.25) return { kind: 'knob', name: n };
   for (const [n, s] of Object.entries(layout.sliders)) if (Math.abs(x - s.x) < 13 && y > s.top - 16 && y < s.bottom + 16) return { kind: 'slider', name: n, s };
@@ -685,6 +713,7 @@ function hit(x, y) {
 }
 const drags = new Map();
 canvas.addEventListener('pointerdown', (e) => {
+  if (portrait) { const r = canvas.getBoundingClientRect(); pointerHalf.set(e.pointerId, (e.clientY - r.top) / r.height * viewH() < H ? 0 : 1); }
   if (page === 'seq' || page === 'midi') {
     const [x, y] = toPanel(e);
     if ((page === 'seq' ? seqDown : midiDown)(e, x, y)) { e.preventDefault(); canvas.setPointerCapture(e.pointerId); }
@@ -713,14 +742,14 @@ canvas.addEventListener('pointerdown', (e) => {
 });
 canvas.addEventListener('pointermove', (e) => {
   const d = drags.get(e.pointerId); if (!d) return;
-  const [x, y] = toPanel(e);
+  const [x, y] = toPanel(e, pointerHalf.get(e.pointerId));
   if (d.seq) { seqMove(d, x, y); return; }
   if (d.kind === 'slider') setParam(d.name, (d.s.bottom - y) / (d.s.bottom - d.s.top));
   else if (d.u) setFx(d, d.v0 + (d.y0 - y) / 180);
   else setParam(d.name, d.v0 + (d.y0 - y) / 180);
   draw();
 });
-const endDrag = (e) => { const d = drags.get(e.pointerId); drags.delete(e.pointerId); if (d && d.seq && e.type === 'pointerup') seqUp(d); };
+const endDrag = (e) => { const d = drags.get(e.pointerId); drags.delete(e.pointerId); pointerHalf.delete(e.pointerId); if (d && d.seq && e.type === 'pointerup') seqUp(d); };
 canvas.addEventListener('pointerup', endDrag); canvas.addEventListener('pointercancel', endDrag);
 canvas.addEventListener('dblclick', (e) => {   // double-tap a knob or slider: back to its preset value
   const [x, y] = toPanel(e);
@@ -739,7 +768,7 @@ function showPreset() {
 $('rnd').onclick = randomize;
 // the page buttons: FX (effects rack), SEQ (sequencer), MIDI; tap the lit one to go back to the panel
 const TABS = [['fx', 'rack'], ['seqb', 'seq'], ['midib', 'midi']];
-function setPage(pg) { page = page === pg ? 'panel' : pg; for (const [id, q] of TABS) $(id).classList.toggle('on', page === q); draw(); }
+function setPage(pg) { page = page === pg ? 'panel' : pg; for (const [id, q] of TABS) $(id).classList.toggle('on', page === q); if (portrait) fit(); else draw(); }
 for (const [id, q] of TABS) $(id).onclick = () => setPage(q);
 function openFxMenu(u) {
   const list = document.querySelector('#menu .list'); list.innerHTML = '';

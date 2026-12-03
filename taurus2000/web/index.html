@@ -32,10 +32,10 @@ html, body { margin: 0; height: 100%; background: var(--bg); color: #ddd; font-f
 #start h1 span { color: #d63c34; }
 #start p { margin: 0; color: #999; font-size: 12px; }
 #start button { font: 14px Michroma, sans-serif; color: #111; background: var(--amber); border: 0; border-radius: 6px; padding: 14px 30px; }
-#rotate { display: none; }
-@media (orientation: portrait) and (max-width: 700px) {
-  #rotate { display: flex; position: fixed; inset: 0; z-index: 30; background: #050505; align-items: center; justify-content: center; text-align: center; padding: 30px; color: var(--amber); font-size: 15px; }
-}
+/* upright: the preset strip on one row, the page buttons on the next */
+body.portrait #bar { flex-wrap: wrap; }
+body.portrait #lcd { flex: 1 1 calc(100% - 110px); }
+body.portrait #rnd, body.portrait #fx, body.portrait #seqb, body.portrait #midib { flex: 1 1 0; }
 </style>
 </head>
 <body>
@@ -60,7 +60,6 @@ html, body { margin: 0; height: 100%; background: var(--bg); color: #ddd; font-f
   <p>Bass pedal synthesizer</p>
   <button id="go">Tap to start</button>
 </div>
-<div id="rotate">Turn your device sideways</div>
 <script src="app.js"></script>
 </body>
 </html>
