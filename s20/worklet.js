@@ -28,24 +28,12 @@ class S20Processor extends AudioWorkletProcessor {
     const inst = new WebAssembly.Instance(module, imports);
     this.ex = inst.exports;
     this.mem = this.ex.memory || Object.values(imports).map(n => Object.values(n).find(v => v instanceof WebAssembly.Memory)).find(Boolean);
-    this.bump = 0; this.arenaUsed = false;
   }
-  // memory from the core's own allocator when it exports one, else from the end of linear memory
-  alloc(bytes){
-    bytes = (bytes + 15) & ~15;
-    const ex = this.ex;
-    for (const f of ['s20_wasm_alloc', 's20_wasm_arena', 'malloc']){
-      if (typeof ex[f] === 'function' && !(f === 's20_wasm_arena' && this.arenaUsed)){
-        const p = ex[f](bytes) >>> 0;
-        if (f === 's20_wasm_arena') this.arenaUsed = true;
-        if (p) return p;
-      }
-    }
+  // linear memory past everything the core has taken: only used when the core has no s20_wasm_buffer export
+  grow(bytes){
     const have = this.mem.buffer.byteLength;
-    const base = this.bump && this.bump + bytes <= have ? this.bump : have;
-    if (base + bytes > have) this.mem.grow(Math.ceil((base + bytes - have) / 65536));
-    this.bump = base + bytes;
-    return base;
+    this.mem.grow(Math.ceil(bytes / 65536));
+    return have;
   }
   u8(){ return new Uint8Array(this.mem.buffer); }
   f32(p, n){ return new Float32Array(this.mem.buffer, p, n); }
@@ -58,11 +46,18 @@ class S20Processor extends AudioWorkletProcessor {
     const ex = this.ex;
     this.simm = o.simm | 0;
     const need = Number(ex.s20_memory_needed(this.simm));
-    const arena = this.alloc(need + 16);
-    this.m = ex.s20_create((arena + 15) & ~15, need, this.simm, sampleRate) >>> 0;
-    this.inL = this.alloc(BLOCK * 4); this.inR = this.alloc(BLOCK * 4);
-    this.outL = this.alloc(BLOCK * 4); this.outR = this.alloc(BLOCK * 4);
-    this.panelP = this.alloc(16); this.midiP = this.alloc(1024); this.lenP = this.alloc(8);
+    // one arena (s20_wasm_arena is called once): the machine first, then our own small I/O buffers in its tail
+    const IO = BLOCK * 4 * 4 + 16 + 1024 + 16;
+    const total = need + 16 + IO;
+    let arena = typeof ex.s20_wasm_arena === 'function' ? ex.s20_wasm_arena(total) >>> 0 : 0;
+    if (!arena) arena = this.grow(total);
+    const base = (arena + 15) & ~15;
+    this.m = ex.s20_create(base, need, this.simm, sampleRate) >>> 0;
+    if (!this.m) throw new Error('s20_create failed');
+    let io = (base + need + 15) & ~15;
+    const take = n => { const p = io; io += (n + 15) & ~15; return p; };
+    this.inL = take(BLOCK * 4); this.inR = take(BLOCK * 4); this.outL = take(BLOCK * 4); this.outR = take(BLOCK * 4);
+    this.panelP = take(16); this.midiP = take(1024); this.lenP = take(8);
     this.xfer = 0; this.xferSize = 0;
     ex.s20_set_fast_disk(this.m, o.fast ? 1 : 0);
     if (o.knobs) o.knobs.forEach((v, i) => ex.s20_knob(this.m, i, v));
@@ -74,8 +69,14 @@ class S20Processor extends AudioWorkletProcessor {
       if (o.snapshot) this.port.postMessage({type:'restored', ok:this.loadSnap(o.snapshot) === 0});
     }
   }
+  // a scratch buffer for disk images, snapshots and samples (the core's s20_wasm_buffer when it has one)
   buffer(bytes){
-    if (bytes > this.xferSize){ this.xfer = this.alloc(bytes); this.xferSize = bytes; }
+    if (bytes > this.xferSize){
+      const ex = this.ex;
+      this.xfer = typeof ex.s20_wasm_buffer === 'function' ? ex.s20_wasm_buffer(bytes) >>> 0 : this.grow(bytes);
+      if (!this.xfer) throw new Error('out of memory');
+      this.xferSize = bytes;
+    }
     return this.xfer;
   }
   insert(image, wp){

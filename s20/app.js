@@ -127,6 +127,7 @@ async function storeSnapshot(){
 async function setupAudio(){
   ctx = new (window.AudioContext || window.webkitAudioContext)({latencyHint:'interactive'});
   const [bytes] = await Promise.all([fetch('s20.wasm').then(r => { if (!r.ok) throw new Error('s20.wasm missing'); return r.arrayBuffer(); }), ctx.audioWorklet.addModule('worklet.js')]);
+  readLayout(bytes);
   node = new AudioWorkletNode(ctx, 's20', {numberOfInputs:1, numberOfOutputs:1, outputChannelCount:[2], channelCount:2, channelCountMode:'explicit', channelInterpretation:'discrete'});
   node.connect(ctx.destination);
   monGain = ctx.createGain(); monGain.gain.value = S.monitor ? 1 : 0; monGain.connect(ctx.destination);
@@ -139,6 +140,31 @@ async function setupAudio(){
   node.port.postMessage({type:'init', bytes, simm:S.simm, power:S.power, fast:S.fast, knobs:S.knobs, disk, snapshot}, tr);
   if (ctx.state === 'running') onStarted();
   ctx.onstatechange = () => { if (ctx.state === 'running') onStarted(); };
+}
+// the core exports the same layout tables (s20_layout_*, from core/S20Layout.h): when it does, they win over the copy above
+async function readLayout(bytes){
+  try {
+    const mod = await WebAssembly.compile(bytes), imports = {};
+    for (const im of WebAssembly.Module.imports(mod)){
+      const ns = imports[im.module] || (imports[im.module] = {});
+      if (im.kind === 'function') ns[im.name] = () => 0;
+      else if (im.kind === 'memory') ns[im.name] = new WebAssembly.Memory({initial:256});
+      else return;
+    }
+    const ex = (await WebAssembly.instantiate(mod, imports)).exports;
+    if (typeof ex.s20_layout_keys !== 'function' || typeof ex.s20_wasm_buffer !== 'function') return;
+    const p = ex.s20_wasm_buffer(4096) >>> 0, f = () => new Float32Array(ex.memory.buffer, p, 1024);
+    let n = ex.s20_layout_keys(p), a = f();
+    if (n === KEYS.length) for (let i = 0; i < n; i++){ const k = KEY_BY[a[i * 5]]; if (k) Object.assign(k, {cx:a[i * 5 + 1], cy:a[i * 5 + 2], w:a[i * 5 + 3], h:a[i * 5 + 4]}); }
+    n = ex.s20_layout_leds(p); a = f();
+    if (n === LEDS.length) for (let i = 0; i < n; i++){ const l = LEDS.find(x => x.bit === a[i * 5]); if (l) Object.assign(l, {cx:a[i * 5 + 1], cy:a[i * 5 + 2], r:a[i * 5 + 3]}); }
+    ex.s20_layout_display(p); a = f();
+    Object.assign(DISPLAY, {x:a[0], y:a[1], w:a[2], h:a[3], digitX:[a[4], a[5], a[6], a[7]], digitY:a[8], digitW:a[9], digitH:a[10], slant:a[11]});
+    SEGS.splice(0, 7, ...segPolys());
+    n = ex.s20_layout_knobs(p); a = f();
+    if (n === KNOBS.length) for (let i = 0; i < n; i++){ const k = KNOBS.find(x => x.knob === a[i * 7]); if (k) Object.assign(k, {cx:a[i * 7 + 1], cy:a[i * 7 + 2], r:a[i * 7 + 3], angMin:a[i * 7 + 4], angMax:a[i * 7 + 5], photoAng:a[i * 7 + 6]}); }
+    dirty = true;
+  } catch (e) {}
 }
 function onStarted(){
   if (started) return;
@@ -655,7 +681,9 @@ for (const b of document.querySelectorAll('[data-close]')) b.onclick = () => b.c
 for (const d of document.querySelectorAll('dialog')) d.addEventListener('click', e => { if (e.target === d) d.close(); });
 
 /* ---------------- keep memory when closed ---------------- */
-document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') storeSnapshot(); });
+function releaseAll(){ for (const [id, p] of ptr) if (p.key !== undefined) release(p.key, id); ptr.clear(); }
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden'){ releaseAll(); storeSnapshot(); } });
+addEventListener('blur', releaseAll);
 addEventListener('pagehide', () => storeSnapshot());
 
 /* ---------------- go ---------------- */
