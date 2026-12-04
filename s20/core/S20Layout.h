@@ -18,7 +18,7 @@ static const KeyRect KEYS[] = {
   {8, 158, 647, 98, 54}, {9, 296, 647, 98, 54}, {10, 433, 647, 98, 54}, {11, 570, 647, 98, 54},
   {12, 706, 647, 98, 54}, {13, 843, 647, 98, 54}, {14, 980, 647, 98, 54}, {15, 1116, 647, 98, 54},
   // transport row
-  {S20K_REC, 143, 419, 52, 26}, {S20K_ERASE, 307, 418, 52, 26}, {S20K_HOLD, 418, 418, 52, 26},
+  {S20K_REC, 150, 419, 50, 25}, {S20K_ERASE, 307, 418, 52, 26}, {S20K_HOLD, 418, 418, 52, 26},
   {S20K_STOP, 528, 418, 52, 26}, {S20K_ALLSTOP, 637, 418, 52, 26}, {S20K_REVERSE, 745, 418, 52, 26},
   {S20K_SEQ, 855, 418, 52, 26}, {S20K_EDIT, 965, 418, 52, 26}, {S20K_TAP, 1097, 411, 96, 50},
   // value / cursor keys
@@ -29,28 +29,34 @@ constexpr int NUM_KEYS = sizeof(KEYS) / sizeof(KEYS[0]);
 
 constexpr uint32_t AMBER = 0xffb020, GREEN = 0x40ff60, RED = 0xff2020;
 static const LedSpot LEDS[] = {
-  {0, 146, 492, 6, AMBER}, {1, 281, 492, 6, AMBER}, {2, 416, 492, 6, AMBER}, {3, 549, 491, 6, AMBER},
-  {4, 682, 491, 6, AMBER}, {5, 815, 491, 6, AMBER}, {6, 947, 490, 6, AMBER}, {7, 1080, 490, 6, AMBER},
+  {0, 146, 493, 6, AMBER}, {1, 281, 493, 6, AMBER}, {2, 416, 492, 6, AMBER}, {3, 549, 492, 6, AMBER},
+  {4, 681, 492, 6, AMBER}, {5, 813, 492, 6, AMBER}, {6, 946, 492, 6, AMBER}, {7, 1080, 492, 6, AMBER},
   {8, 138, 600, 6, AMBER}, {9, 275, 600, 6, AMBER}, {10, 411, 599, 6, AMBER}, {11, 548, 598, 6, AMBER},
-  {12, 683, 598, 6, AMBER}, {13, 819, 598, 6, AMBER}, {14, 955, 597, 6, AMBER}, {15, 1090, 597, 6, AMBER},
-  {S20L_REC, 153, 377, 6, RED}, {S20L_SEQ, 852, 377, 6, GREEN}, {S20L_EDIT, 962, 376, 6, GREEN},
-  {S20L_COL_TRIM + 0, 580, 108, 6, GREEN}, {S20L_COL_TRIM + 1, 658, 108, 6, GREEN}, {S20L_COL_TRIM + 2, 737, 108, 6, GREEN},
-  {S20L_COL_TRIM + 3, 817, 108, 6, GREEN}, {S20L_COL_TRIM + 4, 898, 108, 6, GREEN}, {S20L_COL_TRIM + 5, 978, 108, 6, GREEN},
-  {S20L_COL_TRIM + 6, 1062, 108, 6, GREEN},
-  {S20L_ROW1 + 0, 546, 141, 6, RED}, {S20L_ROW1 + 1, 546, 180, 6, GREEN}, {S20L_ROW1 + 2, 546, 217, 6, GREEN},
-  {S20L_ROW1 + 3, 546, 255, 6, GREEN}, {S20L_ROW1 + 4, 546, 292, 6, GREEN},
+  {12, 683, 598, 6, AMBER}, {13, 817, 598, 6, AMBER}, {14, 954, 598, 6, AMBER}, {15, 1089, 598, 6, AMBER},
+  {S20L_REC, 154, 377, 6, RED}, {S20L_SEQ, 853, 376, 6, GREEN}, {S20L_EDIT, 961, 376, 6, GREEN},
+  {S20L_COL_TRIM + 0, 580, 110, 6, GREEN}, {S20L_COL_TRIM + 1, 660, 110, 6, GREEN}, {S20L_COL_TRIM + 2, 740, 110, 6, GREEN},
+  {S20L_COL_TRIM + 3, 821, 110, 6, GREEN}, {S20L_COL_TRIM + 4, 901, 110, 6, GREEN}, {S20L_COL_TRIM + 5, 982, 110, 6, GREEN},
+  {S20L_COL_TRIM + 6, 1062, 110, 6, GREEN},
+  // row LEDs (the LEVEL METER): all five are green LEDs on the photo
+  {S20L_ROW1 + 0, 546, 141, 6, GREEN}, {S20L_ROW1 + 1, 546, 179, 6, GREEN}, {S20L_ROW1 + 2, 546, 216, 6, GREEN},
+  {S20L_ROW1 + 3, 546, 254, 6, GREEN}, {S20L_ROW1 + 4, 546, 291, 6, GREEN},
 };
 constexpr int NUM_LEDS = sizeof(LEDS) / sizeof(LEDS[0]);
 
-// display window and the 4 digit cells (x of each digit's left edge, shared top/height/width, slant in px)
+// display window and the 4 digit cells. Each digit is a slanted cell: digitX = its BOTTOM-left x, the top-left is
+// digitX + slant; digitY = top, digitW/H = cell size (segment stroke ~ 0.16 * digitW). The DP sits right of the
+// bottom-right corner. Measured on the photo's (unlit, ghosted) segments.
 struct DisplayGeom { float x, y, w, h; float digitX[4]; float digitY, digitW, digitH, slant; };
-static const DisplayGeom DISPLAY = {262, 98, 226, 78, {288, 334, 381, 427}, 113, 38, 50, 5};
+static const DisplayGeom DISPLAY = {260, 101, 228, 75, {287.5f, 337, 387, 436}, 120.5f, 23, 37.5f, 6.5f};
 
-// knobs: centre, radius of the cap, travel (radians from straight up, min..max)
-struct KnobSpot { int knob; float cx, cy, r, angMin, angMax; };
+// knobs: cx/cy/r = the knob's TOP FACE (the cap seen from the camera, where the pointer line is), angMin..angMax = travel
+// (radians from straight up, clockwise positive), photoAng = the angle the pointer has on the photo (a host can rotate
+// the photo's own cap face by (angle - photoAng) to draw it live). The knob's base / dial centre is about (cx + 1.2r,
+// cy + 1.6r) on this photo; touch areas should cover cap and base (radius ~ 2.6r around the cap).
+struct KnobSpot { int knob; float cx, cy, r, angMin, angMax, photoAng; };
 static const KnobSpot KNOBS[] = {
-  {S20_KNOB_MAIN_VOLUME, 170, 140, 30, -2.4f, 2.4f},
-  {S20_KNOB_REC_LEVEL, 170, 252, 30, -2.4f, 2.4f},
+  {S20_KNOB_MAIN_VOLUME, 153, 117.5f, 16, -2.6f, 2.6f, -1.47f},
+  {S20_KNOB_REC_LEVEL, 145, 236, 17, -2.6f, 2.6f, -1.30f},
 };
 constexpr int NUM_KNOBS = 2;
 
