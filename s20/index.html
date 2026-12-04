@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<title>The S20</title>
+<meta name="description" content="The S20: a 16-bit stereo phrase sampler emulation. Line-in sampling, 16 banks, loop and beat editing, sequencer, MIDI and a floppy drive.">
+<meta name="theme-color" content="#1f2224">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png" type="image/png">
+<link rel="apple-touch-icon" href="icon-192.png">
+<style>
+:root{
+  --bg:#1f2224; --panel:#dedcd5; --panel2:#cfcdc6; --ink:#2b2d2f; --dim:#77797b; --key:#5d6064; --key2:#4a4d51; --keyEdge:#2c2e30;
+  --cream:#efe8cf; --label:#9aa3ad; --led:#ff2a1e; --green:#4dff6a; --amber:#ffb22c;
+  --font:"Helvetica Neue", Arial, "Roboto", sans-serif;
+}
+*{box-sizing:border-box; -webkit-tap-highlight-color:transparent}
+html,body{margin:0; height:100%; overflow:hidden; overscroll-behavior:none; background:var(--bg); touch-action:none;
+  -webkit-user-select:none; user-select:none; -webkit-touch-callout:none; font-family:var(--font)}
+button,select{font:inherit; color:inherit; margin:0}
+#face{position:absolute; left:0; top:0; touch-action:none}
+#face img, #face canvas{position:absolute; left:0; top:0; width:100%; height:100%; display:block}
+#face img{pointer-events:none}
+#hint{position:absolute; left:50%; top:47%; transform:translate(-50%,-50%); background:#000b; color:#f1efe8; padding:10px 16px; border-radius:6px;
+  font:600 13px/1.2 var(--font); letter-spacing:1.5px; text-transform:uppercase; pointer-events:none; white-space:nowrap}
+/* the host strip: power, SIMM, the floppy drive, disk box, setup. Built like the S20's own panel */
+#strip{position:absolute; display:flex; align-items:center; gap:10px; padding:6px 10px; background:linear-gradient(180deg, var(--panel), var(--panel2));
+  border-radius:6px; color:var(--ink); box-shadow:inset 0 1px 0 #fff8, 0 1px 3px #0008}
+#strip.side{flex-direction:column; align-items:stretch; justify-content:center; gap:9px; padding:10px 9px}
+#strip.bottom{flex-wrap:wrap; justify-content:center}
+.grp{display:flex; flex-direction:column; align-items:center; gap:3px}
+#strip.side .grp{align-items:stretch}
+.lbl{font:700 9px/1 var(--font); letter-spacing:1px; text-transform:uppercase; color:#3d3f41; text-align:center; white-space:nowrap}
+.lbl.tab{background:var(--label); color:#f4f6f8; padding:2px 5px 1px; border-radius:1px; align-self:center}
+.row{display:flex; gap:6px; align-items:center; justify-content:center}
+.k{min-width:46px; height:24px; padding:0 8px; border:0; border-radius:3px; cursor:pointer; color:#eceef0; font:700 9px/1 var(--font); letter-spacing:1px; text-transform:uppercase;
+  background:linear-gradient(180deg, #6b6e72, var(--key) 40%, var(--key2)); box-shadow:0 0 0 1px var(--keyEdge), 0 2px 0 #222, 0 3px 4px #0006, inset 0 1px 0 #8a8d91}
+.k:active, .k.dn{transform:translateY(1px); box-shadow:0 0 0 1px var(--keyEdge), 0 1px 0 #222, inset 0 1px 0 #8a8d91}
+.k.cream{color:#2d2b25; background:linear-gradient(180deg, #faf6e6, var(--cream) 50%, #d8d0b2); box-shadow:0 0 0 1px #8f8a76, 0 2px 0 #333, 0 3px 4px #0005, inset 0 1px 0 #fff}
+.k:disabled{opacity:.45; cursor:default}
+.dot{display:inline-block; width:8px; height:8px; border-radius:50%; flex:none; background:radial-gradient(circle at 40% 35%, #5d4b38, #2a231b); box-shadow:0 0 0 1.5px #1d1d1d}
+.dot.red.on{background:radial-gradient(circle at 40% 35%, #ffc2b8, var(--led) 60%); box-shadow:0 0 0 1.5px #1d1d1d, 0 0 7px var(--led)}
+.dot.grn.on{background:radial-gradient(circle at 40% 35%, #d8ffd8, var(--green) 60%); box-shadow:0 0 0 1.5px #1d1d1d, 0 0 7px var(--green)}
+.dot.amb.on{background:radial-gradient(circle at 40% 35%, #fff0c8, var(--amber) 60%); box-shadow:0 0 0 1.5px #1d1d1d, 0 0 7px var(--amber)}
+select.sel{appearance:none; -webkit-appearance:none; height:24px; border-radius:3px; border:0; padding:0 18px 0 8px; font:700 9px/1 var(--font); letter-spacing:1px; text-transform:uppercase;
+  color:#eceef0; background:linear-gradient(180deg, #6b6e72, var(--key) 40%, var(--key2)); box-shadow:0 0 0 1px var(--keyEdge), inset 0 1px 0 #8a8d91; cursor:pointer;
+  background-image:linear-gradient(45deg, transparent 50%, #ddd 50%), linear-gradient(135deg, #ddd 50%, transparent 50%), linear-gradient(180deg, #6b6e72, var(--key2));
+  background-position:calc(100% - 10px) 10px, calc(100% - 6px) 10px, 0 0; background-size:4px 4px, 4px 4px, 100% 100%; background-repeat:no-repeat}
+/* floppy drive: a slot with the disk's label, the activity LED, eject */
+.drive{display:flex; flex-direction:column; gap:4px; padding:5px 6px; border-radius:4px; background:linear-gradient(180deg, #c9c7c0, #bdbbb4); box-shadow:inset 0 1px 2px #0004, 0 1px 0 #fff8}
+.slot{position:relative; display:flex; align-items:center; gap:6px; height:22px; min-width:132px; padding:0 7px; border-radius:2px; cursor:pointer;
+  background:linear-gradient(180deg, #2b2d2f, #191a1b); box-shadow:inset 0 2px 3px #000, 0 1px 0 #fff8}
+.slot .name{flex:1; color:#cfd2d4; font:600 10px/1 "Courier New", ui-monospace, monospace; letter-spacing:.5px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
+.slot.empty .name{color:#6d7174}
+.slot .wp{font:700 8px/1 var(--font); color:#ff8f86; letter-spacing:.5px}
+/* dialogs */
+dialog{border:0; padding:0; border-radius:8px; background:linear-gradient(180deg, var(--panel), var(--panel2)); color:var(--ink); max-width:min(560px, 94vw); width:94vw; max-height:90vh;
+  box-shadow:0 10px 40px #000c; overflow:hidden}
+dialog::backdrop{background:#000a}
+.dlg{display:flex; flex-direction:column; max-height:90vh}
+.dlg header{display:flex; align-items:center; gap:8px; padding:10px 12px; border-bottom:2px solid #9aa3ad}
+.dlg header h2{margin:0; flex:1; font:800 13px/1 var(--font); letter-spacing:2px; text-transform:uppercase}
+.dlg .body{padding:10px 12px; overflow:auto; display:flex; flex-direction:column; gap:10px}
+.dlg .tools{display:flex; flex-wrap:wrap; gap:8px}
+.disks{list-style:none; margin:0; padding:0; display:flex; flex-direction:column; gap:5px}
+.disks li{display:flex; align-items:center; gap:8px; padding:6px 8px; border-radius:4px; background:#f1f0eb; box-shadow:inset 0 0 0 1px #b8b6ae}
+.disks li.in{box-shadow:inset 0 0 0 2px #4b8a55}
+.disks .dn{flex:1; min-width:0}
+.disks .dn b{display:block; font:700 12px/1.2 "Courier New", ui-monospace, monospace; overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
+.disks .dn small{color:var(--dim); font:600 9px/1.2 var(--font); letter-spacing:.8px; text-transform:uppercase}
+.disks .k{min-width:0; padding:0 7px}
+.empty-note{color:var(--dim); font:600 11px/1.4 var(--font); text-align:center; padding:12px}
+.set{display:grid; grid-template-columns:auto 1fr; gap:8px 12px; align-items:center}
+.set label{font:700 10px/1.2 var(--font); letter-spacing:1px; text-transform:uppercase}
+.set select{height:28px; border-radius:3px; border:1px solid #9a988f; background:#f6f5f0; font:600 12px/1 var(--font); max-width:100%; min-width:0}
+.set input[type=checkbox]{width:20px; height:20px; accent-color:#4a4d51}
+.note{font:500 11px/1.4 var(--font); color:#55585a}
+#toast{position:fixed; left:50%; bottom:14px; transform:translateX(-50%); background:#111d; color:#f2f2ee; padding:8px 14px; border-radius:5px; font:600 12px/1.3 var(--font);
+  max-width:90vw; pointer-events:none; opacity:0; transition:opacity .25s; z-index:10}
+#toast.on{opacity:1}
+</style>
+</head>
+<body>
+<div id="face">
+  <img id="photo" src="faceplate.jpg" alt="The S20 front panel" draggable="false">
+  <canvas id="cv"></canvas>
+  <div id="hint">Touch to switch on</div>
+</div>
+
+<div id="strip" class="bottom">
+  <div class="grp">
+    <span class="lbl">Standby / On</span>
+    <div class="row"><span class="dot red" id="pled"></span><button class="k" id="power">Power</button></div>
+  </div>
+  <div class="grp">
+    <span class="lbl">SIMM</span>
+    <select class="sel" id="simm" aria-label="SIMM"><option value="0">None</option><option value="4">4 MB</option><option value="16">16 MB</option></select>
+  </div>
+  <div class="drive">
+    <div class="slot empty" id="slot" title="Disk box"><span class="dot grn" id="dled"></span><span class="name" id="dname">NO DISK</span><span class="wp" id="dwp"></span></div>
+    <div class="row"><button class="k" id="eject">Eject</button><button class="k" id="wp">Protect</button></div>
+  </div>
+  <div class="grp">
+    <div class="row"><button class="k cream" id="box">Disks</button><button class="k cream" id="setup">Setup</button></div>
+  </div>
+</div>
+
+<dialog id="boxDlg"><div class="dlg">
+  <header><h2>Disk box</h2><button class="k" data-close>Close</button></header>
+  <div class="body">
+    <div class="tools">
+      <button class="k" id="new2hd">New 2HD</button><button class="k" id="new2dd">New 2DD</button>
+      <button class="k" id="imp">Import .img</button><button class="k" id="addAudio">Audio to disk</button>
+    </div>
+    <ul class="disks" id="disks"></ul>
+    <p class="note">Disks are kept on this device. "Audio to disk" writes WAV / AIFF / MP3 files onto the inserted disk as S20 sample files (load them in EDIT &gt; DISK &gt; LOAD). Export saves the disk as a raw .img floppy image.</p>
+  </div>
+</div></dialog>
+
+<dialog id="setDlg"><div class="dlg">
+  <header><h2>Setup</h2><button class="k" data-close>Close</button></header>
+  <div class="body">
+    <div class="set">
+      <label for="inDev">Audio input</label><select id="inDev"></select>
+      <label for="monitor">Input monitor</label><input type="checkbox" id="monitor">
+      <label for="midiIn">MIDI in</label><select id="midiIn"></select>
+      <label for="midiOut">MIDI out</label><select id="midiOut"></select>
+      <label for="fast">Fast disk</label><input type="checkbox" id="fast">
+      <label for="keep">Keep memory when closed</label><input type="checkbox" id="keep">
+      <label for="orient" class="andr" hidden>Screen</label><select id="orient" class="andr" hidden><option value="landscape">Landscape</option><option value="auto">Follow rotation</option></select>
+    </div>
+    <p class="note" id="info"></p>
+  </div>
+</div></dialog>
+
+<input type="file" id="fileImg" accept=".img,.IMG,.ima,application/octet-stream" hidden>
+<input type="file" id="fileAudio" accept="audio/*,.wav,.aif,.aiff,.aifc,.mp3,.flac,.ogg" multiple hidden>
+<div id="toast"></div>
+<script src="app.js"></script>
+</body>
+</html>

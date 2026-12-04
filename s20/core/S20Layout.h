@@ -44,20 +44,23 @@ static const LedSpot LEDS[] = {
 constexpr int NUM_LEDS = sizeof(LEDS) / sizeof(LEDS[0]);
 
 // display window and the 4 digit cells. Each digit is a slanted cell: digitX = its BOTTOM-left x, the top-left is
-// digitX + slant; digitY = top, digitW/H = cell size (segment stroke ~ 0.16 * digitW). The DP sits right of the
-// bottom-right corner. Measured on the photo's (unlit, ghosted) segments.
+// digitX + slant; digitY = top, digitW/H = cell size (segment stroke ~ 0.155 * digitW). The DP (r ~1.9) sits at
+// (bottom-right corner) + (4.6, -1.8). Measured on the photo's (unlit, ghosted) segments.
 struct DisplayGeom { float x, y, w, h; float digitX[4]; float digitY, digitW, digitH, slant; };
-static const DisplayGeom DISPLAY = {260, 101, 228, 75, {287.5f, 337, 387, 436}, 120.5f, 23, 37.5f, 6.5f};
+static const DisplayGeom DISPLAY = {260, 101, 228, 75, {287.6f, 337.1f, 386.6f, 436.1f}, 120, 23.5f, 38, 7.5f};
 
-// knobs: cx/cy/r = the knob's TOP FACE (the cap seen from the camera, where the pointer line is), angMin..angMax = travel
-// (radians from straight up, clockwise positive), photoAng = the angle the pointer has on the photo (a host can rotate
-// the photo's own cap face by (angle - photoAng) to draw it live). The knob's base / dial centre is about (cx + 1.2r,
+// knobs: cx/cy/r = the knob's TOP FACE (the cap seen from the camera, where the pointer line is): an ellipse r wide and
+// KNOB_FACE_RY * r tall. angMin..angMax = travel (radians from straight up, clockwise positive); photoAng = the angle
+// of the pointer printed on the photo (the hosts paint the face over and draw the pointer at the live angle). The knob's base / dial centre is about (cx + 1.2r,
 // cy + 1.6r) on this photo; touch areas should cover cap and base (radius ~ 2.6r around the cap).
 struct KnobSpot { int knob; float cx, cy, r, angMin, angMax, photoAng; };
 static const KnobSpot KNOBS[] = {
-  {S20_KNOB_MAIN_VOLUME, 153, 117.5f, 16, -2.6f, 2.6f, -1.47f},
-  {S20_KNOB_REC_LEVEL, 145, 236, 17, -2.6f, 2.6f, -1.30f},
+  {S20_KNOB_MAIN_VOLUME, 156.5f, 118, 17.5f, -2.6f, 2.6f, -1.47f},
+  {S20_KNOB_REC_LEVEL, 146, 235.5f, 17, -2.6f, 2.6f, -1.30f},
 };
+constexpr float KNOB_FACE_RY = 0.86f;
+// face colours (light, mid, dark along the top-left -> bottom-right light gradient) and the pointer bar
+constexpr uint32_t KNOB_FACE_MAIN[3] = {0xfffbd8, 0xf7eeb4, 0xe2cf8c}, KNOB_FACE_REC[3] = {0xffd2b8, 0xf9ae88, 0xe3804a};
 constexpr int NUM_KNOBS = 2;
 
 } // namespace s20

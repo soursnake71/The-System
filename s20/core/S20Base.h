@@ -28,8 +28,20 @@ constexpr double PI = 3.14159265358979323846;
 inline double fabsd(double x) { return x < 0 ? -x : x; }
 inline double floord(double x) { double t = (double)(int64_t)x; return (t > x) ? t - 1.0 : t; }
 inline double roundd(double x) { return floord(x + 0.5); }
+#if defined(_MSC_VER) && !defined(__clang__)
+// MSVC has no __builtin_sqrt: Newton-Raphson from an exponent-halving first guess (6 steps -> full double precision)
+inline double sqrtd(double x) {
+  if (!(x > 0)) return 0.0;
+  union { double d; uint64_t u; } v; v.d = x; v.u = (v.u >> 1) + 0x1FF8000000000000ULL;
+  double y = v.d;
+  for (int i = 0; i < 6; ++i) y = 0.5 * (y + x / y);
+  return y;
+}
+inline float sqrtf_(float x) { return (float)sqrtd((double)x); }
+#else
 inline double sqrtd(double x) { return __builtin_sqrt(x); }   // a single instruction on wasm/x86/arm
 inline float  sqrtf_(float x) { return __builtin_sqrtf(x); }
+#endif
 
 // 2^x
 inline double exp2d(double x) {

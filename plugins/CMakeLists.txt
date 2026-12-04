@@ -140,3 +140,58 @@ if(TARGET OmegaTwelve)
   target_link_libraries(twelve_proc_test PRIVATE juce::juce_audio_utils juce::juce_recommended_config_flags)
   set_target_properties(twelve_proc_test PROPERTIES EXCLUDE_FROM_ALL TRUE)
 endif()
+
+# The S20: the Akai S20 phrase sampler (s20/ in the app). The machine is the freestanding C++ core in s20/core (the same
+# code the Android app runs as WebAssembly); the plugin forwards keys, knobs, audio, MIDI and disk images to it and draws
+# the panel on the faceplate photo. Instrument with a side-chain input for sampling, MIDI in and out, and a standalone app.
+# -DS20_CORE_SRC=<file.cpp> builds against another implementation of s20_api.h (e.g. a stub while the core is written).
+if(NOT OMEGA_ONLY OR "S20" IN_LIST OMEGA_ONLY)
+  set(S20_CORE_DIR ${CMAKE_CURRENT_SOURCE_DIR}/../s20/core)
+  if(NOT S20_CORE_SRC)
+    set(S20_CORE_SRC ${S20_CORE_DIR}/s20_c.cpp)
+  endif()
+  if(NOT EXISTS ${S20_CORE_SRC})
+    message(WARNING "The S20: ${S20_CORE_SRC} not found, skipping the S20 plugin")
+  else()
+    add_library(s20core STATIC ${S20_CORE_SRC})
+    target_include_directories(s20core PUBLIC ${S20_CORE_DIR})
+    set_target_properties(s20core PROPERTIES POSITION_INDEPENDENT_CODE ON)
+    juce_add_binary_data(S20Data HEADER_NAME BinaryData.h NAMESPACE BinaryData SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/../s20/faceplate.jpg)
+    set_target_properties(S20Data PROPERTIES POSITION_INDEPENDENT_CODE ON)
+    set(S20_DEFS JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_VST3_CAN_REPLACE_VST2=0 JUCE_DISPLAY_SPLASH_SCREEN=0
+      JUCE_USE_MP3AUDIOFORMAT=1 JUCE_USE_FLAC=1 JUCE_USE_OGGVORBIS=1 JUCE_USE_WINDOWS_MEDIA_FORMAT=1)
+    juce_add_plugin(OmegaS20
+      PRODUCT_NAME "The S20"
+      COMPANY_NAME "The Omega System"
+      BUNDLE_ID "com.thesnakedevice.omega.S20"
+      PLUGIN_MANUFACTURER_CODE Omga
+      PLUGIN_CODE Os20
+      FORMATS ${OMEGA_FORMATS} Standalone
+      IS_SYNTH TRUE
+      NEEDS_MIDI_INPUT TRUE
+      NEEDS_MIDI_OUTPUT TRUE
+      IS_MIDI_EFFECT FALSE
+      VST3_CATEGORIES Instrument Sampler
+      AU_MAIN_TYPE kAudioUnitType_MusicDevice
+      MICROPHONE_PERMISSION_ENABLED TRUE
+      COPY_PLUGIN_AFTER_BUILD FALSE)
+    target_sources(OmegaS20 PRIVATE s20/S20Plugin.cpp s20/S20Editor.cpp)
+    target_compile_definitions(OmegaS20 PUBLIC ${S20_DEFS})
+    target_link_libraries(OmegaS20 PRIVATE s20core S20Data juce::juce_audio_utils PUBLIC juce::juce_recommended_config_flags juce::juce_recommended_lto_flags juce::juce_recommended_warning_flags)
+
+    # drives the processor directly (keys through the editor's path, MIDI, audio, disks, state, editor picture):
+    # <build>/s20_proc_test <outdir>
+    juce_add_console_app(s20_proc_test PRODUCT_NAME "s20_proc_test")
+    target_sources(s20_proc_test PRIVATE s20/proctest.cpp s20/S20Plugin.cpp s20/S20Editor.cpp)
+    target_compile_definitions(s20_proc_test PRIVATE ${S20_DEFS} JUCE_MODAL_LOOPS_PERMITTED=1 JucePlugin_Name="The S20")
+    target_link_libraries(s20_proc_test PRIVATE s20core S20Data juce::juce_audio_utils juce::juce_recommended_config_flags)
+    set_target_properties(s20_proc_test PROPERTIES EXCLUDE_FROM_ALL TRUE)
+
+    # loads the built .vst3 like a DAW: <build>/s20_host_test "<The S20.vst3>" <outdir>
+    juce_add_console_app(s20_host_test PRODUCT_NAME "s20_host_test")
+    target_sources(s20_host_test PRIVATE s20/hosttest.cpp)
+    target_compile_definitions(s20_host_test PRIVATE JUCE_PLUGINHOST_VST3=1 JUCE_MODAL_LOOPS_PERMITTED=1 JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0)
+    target_link_libraries(s20_host_test PRIVATE juce::juce_audio_processors juce::juce_audio_formats juce::juce_gui_basics juce::juce_recommended_config_flags)
+    set_target_properties(s20_host_test PROPERTIES EXCLUDE_FROM_ALL TRUE)
+  endif()
+endif()

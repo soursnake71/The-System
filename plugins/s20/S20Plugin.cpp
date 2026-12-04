@@ -188,8 +188,8 @@ void S20Processor::processBlock(juce::AudioBuffer<float>& buf, juce::MidiBuffer&
     }
     // knobs = parameters
     const float vol = volParam->load(), rec = recParam->load();
-    if (vol != lastVol) { s20_knob(m, S20_KNOB_MAIN_VOLUME, vol); lastVol = vol; }
-    if (rec != lastRec) { s20_knob(m, S20_KNOB_REC_LEVEL, rec); lastRec = rec; }
+    if (! juce::exactlyEqual(vol, lastVol)) { s20_knob(m, S20_KNOB_MAIN_VOLUME, vol); lastVol = vol; }
+    if (! juce::exactlyEqual(rec, lastRec)) { s20_knob(m, S20_KNOB_REC_LEVEL, rec); lastRec = rec; }
 
     const bool inOn = getBusCount(true) > 0 && getBus(true, 0)->isEnabled();
     const int nIn = inOn ? getBus(true, 0)->getNumberOfChannels() : 0;

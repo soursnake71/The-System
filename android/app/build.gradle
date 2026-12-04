@@ -6,11 +6,12 @@ android {
     applicationId 'com.thesnakedevice.app'
     minSdk 24
     targetSdk 35
-    versionCode 24
-    versionName '24.0'
+    versionCode 25
+    versionName '25.0'
   }
   buildFeatures { buildConfig true }
-  // apps from one project: the full Omega System, Omega Vox (Prophet-5 + vocoder + talking machine) and Omega Twelve (12-bit sampler emulator)
+  // apps from one project: the full Omega System, Omega Vox (Prophet-5 + vocoder + talking machine), Omega Twelve (12-bit sampler emulator)
+  // and The S20 (Akai S20 phrase sampler emulation)
   flavorDimensions 'app'
   productFlavors {
     omega {
@@ -30,6 +31,12 @@ android {
       manifestPlaceholders = [startUrl:'https://soursnake71.github.io/The-System/twelve/']
       buildConfigField 'String', 'START_URL', '"https://soursnake71.github.io/The-System/twelve/"'
     }
+    s20 {
+      dimension 'app'
+      applicationId 'com.thesnakedevice.s20'
+      manifestPlaceholders = [startUrl:'https://soursnake71.github.io/The-System/s20/']
+      buildConfigField 'String', 'START_URL', '"https://soursnake71.github.io/The-System/s20/"'
+    }
   }
   signingConfigs {
     release {
@@ -45,6 +52,7 @@ android {
 dependencies {
   implementation 'com.google.androidbrowserhelper:androidbrowserhelper:2.5.0'
   twelveImplementation 'androidx.webkit:webkit:1.12.1'
+  s20Implementation 'androidx.webkit:webkit:1.12.1'
 }
 
 // Omega Twelve carries the web app inside the APK: copy ../twelve (the app's files, not its tools) into its assets
@@ -55,3 +63,12 @@ tasks.register('copyTwelveWeb', Copy) {
 }
 android.sourceSets.twelve.assets.srcDirs += [twelveAssets]
 tasks.matching { it.name.startsWith('merge') && it.name.contains('Twelve') && it.name.endsWith('Assets') }.configureEach { dependsOn 'copyTwelveWeb' }
+
+// The S20 carries its web app too: ../s20 (page, worklet, s20.wasm core, faceplate photo) without the C++ sources and tools
+def s20Assets = layout.buildDirectory.dir('s20Assets')
+tasks.register('copyS20Web', Copy) {
+  from('../../s20') { exclude 'core/**', 'tools/**', '*.md' }
+  into s20Assets.map { it.dir('s20') }
+}
+android.sourceSets.s20.assets.srcDirs += [s20Assets]
+tasks.matching { it.name.startsWith('merge') && it.name.contains('S20') && it.name.endsWith('Assets') }.configureEach { dependsOn 'copyS20Web' }
