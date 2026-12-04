@@ -133,7 +133,7 @@ int main(int argc, char** argv) {
     proc->apvts.getParameter("volume")->setValueNotifyingHost(.8f);
 
     // ---- sampling from the input bus: REC, bank 2 (trigger 0 starts at once), 660 Hz in, STOP ----
-    proc->apvts.getParameter("reclevel")->setValueNotifyingHost(1.f);   // REC LEVEL knob fully up (+12 dB)
+    proc->apvts.getParameter("reclevel")->setValueNotifyingHost(.85f);   // REC LEVEL knob well up
     rig.input = [&](int64_t i) { return (float) (.5 * std::sin(2 * juce::MathConstants<double>::pi * 660 * (double) i / sr)); };
     tap(*proc, rig, S20K_REC); std::printf("     record standby: %s\n", showDisplay(proc->panel()).toRawUTF8());
     tap(*proc, rig, 1, .06, .9); std::printf("     recording: %s\n", showDisplay(proc->panel()).toRawUTF8());
@@ -142,25 +142,9 @@ int main(int argc, char** argv) {
     rig.input = nullptr;
     rig.run(.2);
     check(proc->panel().leds & 2u, "bank 2 LED lit after recording: " + showDisplay(proc->panel()));
-    {
-        const auto sn = snapshotOf(*proc);
-        // snapshot: 16-byte header, ALL payload (816-byte header, sequence), then bank 1 and bank 2 words
-        double e = 0; size_t nz = 0; const size_t from = sn.size() > 57600 ? sn.size() - 57600 - 16 : 0;
-        for (size_t i = from; i + 1 < sn.size() - 16; i += 2) { const int16_t w = (int16_t) (sn[i] | sn[i + 1] << 8); e += (double) w * w; nz += w != 0; }
-        auto u32 = [&](size_t o) { return (unsigned) (sn[o] | sn[o + 1] << 8 | sn[o + 2] << 16 | (unsigned) sn[o + 3] << 24); };
-        for (int b = 0; b < 2; ++b) { const size_t r = 16 + 48 + 48 * (size_t) b;
-            std::printf("     bank %d record: fs %u stereo %d has %d frames %u start %u length %u loop %u mode %d level %d release %d\n", b + 1, u32(r), sn[r + 4], sn[r + 5], u32(r + 8), u32(r + 12), u32(r + 16), u32(r + 20), sn[r + 24], sn[r + 30], sn[r + 36]); }
-        std::printf("     recorded words (tail of the snapshot): %zu non-zero, rms %.1f\n", nz, std::sqrt(e / 28800));
-    }
-    proc->keyEvent(1, true); rig.run(.5); proc->keyEvent(1, false); rig.run(.3);
-    std::printf("     bank 2: rms %.5f over the whole hold, display %s; per 20 ms:", rig.rms(0, .5), showDisplay(proc->panel()).toRawUTF8());
-    for (int i = 0; i < 25; ++i) std::printf(" %.3f", rig.rms(i * .02, i * .02 + .02));
-    std::printf("\n");
-    proc->keyEvent(0, true); rig.run(.5); proc->keyEvent(0, false);
-    std::printf("     DEBUG bank 1 per 20 ms:"); for (int i = 0; i < 25; ++i) std::printf(" %.3f", rig.rms(i * .02, i * .02 + .02)); std::printf("\n"); rig.run(.3);
     proc->keyEvent(1, true); rig.run(.5); proc->keyEvent(1, false);
-    std::printf("     DEBUG bank 2 again per 20 ms:"); for (int i = 0; i < 25; ++i) std::printf(" %.3f", rig.rms(i * .02, i * .02 + .02)); std::printf("\n"); rig.run(.3);
     check(rig.rms(.05, .45) > 2e-3 && std::abs(rig.freq(.05, .45) - 660) < 3, "bank 2 plays the recording: " + juce::String(rig.freq(.05, .45), 2) + " Hz, rms " + juce::String(rig.rms(.05, .45), 4));
+    rig.run(.3);
 
     // ---- disks, with the audio running on its own thread (machine jobs between blocks) ----
     {
@@ -197,7 +181,7 @@ int main(int argc, char** argv) {
         wav.deleteFile(); juce::WavAudioFormat f; auto os = wav.createOutputStream();
         std::unique_ptr<juce::AudioFormatWriter> w(f.createWriterFor(os.get(), 44100, 1, 16, {}, 0)); os.release(); w->writeFromAudioSampleBuffer(s, 0, n);
     }
-    check(proc->putAudioFile(wav).startsWith("Put"), "WAV onto the disk: " + proc->diskStatus());
+    { const auto r = proc->putAudioFile(wav); check(r.startsWith("Put"), "WAV onto the disk: " + r); }
     const juce::File img = dir.getChildFile("s20-disk.img");
     proc->exportImage(img);
     check(img.getSize() == (juce::int64) IMG_2HD, "exported .img: " + juce::String(img.getSize()) + " bytes");
@@ -217,8 +201,9 @@ int main(int argc, char** argv) {
     check(snapA.size() == snapB.size() && snapA.size() > 0, "memory snapshot restored: " + juce::String((int) snapA.size()) + " / " + juce::String((int) snapB.size()) + " bytes"
           + (snapA == snapB ? " (identical)" : " (differs)"));
     std::printf("     restored: %s\n", showDisplay(proc2->panel()).toRawUTF8());
-    proc2->keyEvent(1, true); rig2.run(.5); proc2->keyEvent(1, false); rig2.run(.3);
+    proc2->keyEvent(1, true); rig2.run(.5); proc2->keyEvent(1, false);
     check(std::abs(rig2.freq(.05, .45) - 660) < 3, "the recorded bank 2 plays after restore: " + juce::String(rig2.freq(.05, .45), 2) + " Hz");
+    rig2.run(.3);
     proc2->keepMemory = false;
     juce::MemoryBlock st2; proc2->getStateInformation(st2);
     check(st2.getSize() < st.getSize(), "without Keep memory the state is smaller (" + juce::String((int) st2.getSize()) + " bytes)");

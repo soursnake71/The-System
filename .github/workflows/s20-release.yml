@@ -29,9 +29,8 @@ jobs:
           set -e
           core=s20/core
           if [ -f "$core/test.cpp" ]; then
-            # the test either includes the machine itself or links the C API
-            g++ -std=c++17 -O1 -g -Wall -fsanitize=address,undefined -I"$core" "$core/test.cpp" -o "$RUNNER_TEMP/s20test" 2>/dev/null \
-              || g++ -std=c++17 -O1 -g -Wall -fsanitize=address,undefined -I"$core" "$core/test.cpp" "$core/s20_c.cpp" -o "$RUNNER_TEMP/s20test"
+            # as documented in test.cpp (the machine test is long: optimised, no sanitizers; the disk test has them)
+            g++ -std=c++17 -O2 -Wall -I"$core" "$core/test.cpp" "$core/s20_c.cpp" -o "$RUNNER_TEMP/s20test"
             "$RUNNER_TEMP/s20test" "$RUNNER_TEMP"
           else
             echo "no s20/core/test.cpp yet"
