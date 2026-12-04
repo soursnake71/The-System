@@ -183,7 +183,7 @@ void S20Processor::processBlock(juce::AudioBuffer<float>& buf, juce::MidiBuffer&
     // keys from the editor
     {
         const auto r = fifo.read(fifo.getNumReady());
-        for (int i = 0; i < r.blockSize1; ++i) s20_key(m, evs[(size_t) (r.startIndex1 + i)].key, evs[(size_t) (r.startIndex1 + i)].down);
+        for (int i = 0; i < r.blockSize1; ++i) { s20_key(m, evs[(size_t) (r.startIndex1 + i)].key, evs[(size_t) (r.startIndex1 + i)].down); if (getenv("S20DBG")) printf("KEY %d %d\n", evs[(size_t) (r.startIndex1 + i)].key, evs[(size_t) (r.startIndex1 + i)].down); }
         for (int i = 0; i < r.blockSize2; ++i) s20_key(m, evs[(size_t) (r.startIndex2 + i)].key, evs[(size_t) (r.startIndex2 + i)].down);
     }
     // knobs = parameters
