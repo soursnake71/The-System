@@ -14,20 +14,21 @@
 //  * list() gives everything in display order: ALL files (by number), each followed by its FK_ALL_BANK entries
 //    (bank ascending) and its FK_ALL_SEQ entry, then FK_SAMPLE files, then FK_SEQ files (each by number), then the
 //    S-series samples in directory order (S9 / S1 / S3 numbered per kind; a -L/-R pair is ONE stereo entry).
-//    Virtual entries (FK_ALL_BANK / FK_ALL_SEQ) exist only if the ALL was written with beginWriteAll() and only for
-//    slices wholly stored on this disk (a bank that was split across disks has no entry on either disk).
+//    Virtual entries (FK_ALL_BANK / FK_ALL_SEQ) come from the machine's ALL payload header in part 1 of the ALL:
+//    payload +0 'S','2','0','A', +4 u16 version, +6 u16 bank mask (bit b = bank b+1), +12 u32 sequence bytes
+//    (0 = no "An.SE"). (Fallback, only if that header is absent: the optional beginWriteAll() slice table.)
+//    Their `bytes` = the ALL part's payload size.
 //  * SAVE: check freeBytes() first (0 = FuLL). beginWrite() / beginWriteAll() return false when the disk is absent,
 //    write protected, not DK_S20, or has no directory slot / no free block left (i.e. freeBytes() == 0).
 //    write() returns fewer bytes than asked when the disk is full; then endWrite(true) closes this part (file number
-//    returned), the user swaps disks, the machine calls clearAll() on the new disk ("CLEA") and beginWrite /
-//    beginWriteAll(same kind, part + 1, same slice table) and writes the rest. The disk remembers (across eject /
-//    insert) the file number and the payload offset reached, so part 2.. carry the same number and the slices of
-//    an ALL resolve to the right part. endWrite(false) closes the last part.
+//    returned), the user swaps disks, the machine calls clearAll() on the new disk ("CLEA") and
+//    beginWrite(same kind, part + 1) and writes the rest. The disk remembers (across eject / insert) the file
+//    number and the payload offset reached, so part 2.. carry the same number (the optional beginWriteAll slice
+//    table resolves to the right part). endWrite(false) closes the last part.
 //    endWrite returns the file number (> 0) or < 0 if no write was open.
-//  * LOAD: beginRead(entry) then read() until it returns 0. FK_ALL reads the whole ALL payload stored in this part,
-//    FK_ALL_BANK / FK_ALL_SEQ read just that slice (exactly the bytes the machine wrote at bankOffsets[b] /
-//    seqOffset), FK_SAMPLE / FK_SEQ the whole part's payload. DiskEntry.part / continues tell the machine whether
-//    more parts follow (continues = 1: ask for the next disk, find the entry of the same kind and number with
+//  * LOAD: beginRead(entry) then read() until it returns 0: the whole payload of that file part, from payload
+//    byte 0. FK_ALL_BANK / FK_ALL_SEQ open the CONTAINING ALL file at payload byte 0 (the machine parses the slice).
+//    DiskEntry.part / continues tell the machine whether more parts follow (continues = 1: ask for the next disk, find the entry of the same kind and number with
 //    part + 1). continuedDisk() = the disk holds a part > 1 (a continued disk can't be loaded first: `con`).
 //  * S-series samples: akaiInfo() then akaiRead() in chunks (sequential reads are O(1) per frame; the S900
 //    compressed format is decoded sequentially, so random seeks backwards restart decoding).
@@ -125,7 +126,7 @@ struct DiskEntry {
   int16_t  dirIndexR;   // right channel slot for stereo pairs, else -1
   uint8_t  part;        // continued files: part number on this disk (1 = first)
   uint8_t  continues;   // 1 = more parts follow on another disk
-  uint32_t bytes;       // payload size of this part (virtual entries: the slice size; akai: file size)
+  uint32_t bytes;       // payload size of this part (virtual entries: the ALL part's payload; akai: file size)
   char     name[13];    // Akai name, decoded to ASCII, trailing blanks removed (stereo pair: without "-L")
 };
 
@@ -167,10 +168,9 @@ public:
   // S20 files: chunked I/O so one file can span disks.
   // write: begin -> write (returns bytes accepted; less than asked = disk full) -> end(continues)
   bool beginWrite(FileKind kind, uint8_t part);        // FK_ALL / FK_SAMPLE / FK_SEQ; false: see notes above
-  // ADDED: begin an ALL file part and record where each bank's raw sample and the sequence sit inside the whole ALL
-  // payload (offsets/sizes in bytes from the first payload byte of part 1), so list() can offer `An.bb` / `An.SE`
-  // and beginRead() of those entries returns exactly that slice. bankMask bit b (0..15) = bank b+1 present;
-  // entries for absent banks are ignored. Pass the same table for every part of the same ALL.
+  // ADDED (optional; the machine need not use it): begin an ALL part and also record a slice table in the S20 file
+  // header (offsets/sizes from the first payload byte of part 1). list() uses it for `An.bb` / `An.SE` only when the
+  // ALL payload has no 'S20A' header. beginRead() of virtual entries still starts at payload byte 0.
   bool beginWriteAll(uint8_t part, uint16_t bankMask, bool hasSeq, const uint32_t bankOffsets[16],
                      const uint32_t bankBytes[16], uint32_t seqOffset, uint32_t seqBytes);
   uint32_t write(const uint8_t* data, uint32_t n);
