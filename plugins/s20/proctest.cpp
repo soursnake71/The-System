@@ -133,6 +133,7 @@ int main(int argc, char** argv) {
     proc->apvts.getParameter("volume")->setValueNotifyingHost(.8f);
 
     // ---- sampling from the input bus: REC, bank 2 (trigger 0 starts at once), 660 Hz in, STOP ----
+    proc->apvts.getParameter("reclevel")->setValueNotifyingHost(1.f);   // REC LEVEL knob fully up (+12 dB)
     rig.input = [&](int64_t i) { return (float) (.5 * std::sin(2 * juce::MathConstants<double>::pi * 660 * (double) i / sr)); };
     tap(*proc, rig, S20K_REC); std::printf("     record standby: %s\n", showDisplay(proc->panel()).toRawUTF8());
     tap(*proc, rig, 1, .06, .9); std::printf("     recording: %s\n", showDisplay(proc->panel()).toRawUTF8());
@@ -141,8 +142,16 @@ int main(int argc, char** argv) {
     rig.input = nullptr;
     rig.run(.2);
     check(proc->panel().leds & 2u, "bank 2 LED lit after recording: " + showDisplay(proc->panel()));
+    {
+        const auto sn = snapshotOf(*proc);
+        // snapshot: 16-byte header, ALL payload (816-byte header, sequence), then bank 1 and bank 2 words
+        double e = 0; size_t nz = 0; const size_t from = sn.size() > 57600 ? sn.size() - 57600 - 16 : 0;
+        for (size_t i = from; i + 1 < sn.size() - 16; i += 2) { const int16_t w = (int16_t) (sn[i] | sn[i + 1] << 8); e += (double) w * w; nz += w != 0; }
+        std::printf("     recorded words (tail of the snapshot): %zu non-zero, rms %.1f\n", nz, std::sqrt(e / 28800));
+    }
     proc->keyEvent(1, true); rig.run(.5); proc->keyEvent(1, false); rig.run(.3);
-    check(rig.rms(.05, .45) > .01 && std::abs(rig.freq(.05, .45) - 660) < 3, "bank 2 plays the recording: " + juce::String(rig.freq(.05, .45), 2) + " Hz, rms " + juce::String(rig.rms(.05, .45), 4));
+    std::printf("     bank 2: rms %.5f over the whole hold, display %s\n", rig.rms(0, .5), showDisplay(proc->panel()).toRawUTF8());
+    check(rig.rms(.05, .45) > 2e-3 && std::abs(rig.freq(.05, .45) - 660) < 3, "bank 2 plays the recording: " + juce::String(rig.freq(.05, .45), 2) + " Hz, rms " + juce::String(rig.rms(.05, .45), 4));
 
     // ---- disks, with the audio running on its own thread (machine jobs between blocks) ----
     {

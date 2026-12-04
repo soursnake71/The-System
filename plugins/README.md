@@ -24,3 +24,16 @@ Omega Twelve lives in `twelve/` and doesn't use the shared Spec/Editor: it has i
 app by `node twelve/tools/gen.mjs`), master chain and file export. Tests: `twelve_test` + `node twelve/tools/compare.mjs`
 (C++ against the app's engine), `twelve_proc_test` (sampler, MIDI, exports, analysis, state), and `tools/hosttest` (`twelve_host_test`
 loads the built .vst3 like a DAW).
+
+## The S20
+The S20 (`s20/` in the app) is an emulation of the Akai S20 phrase sampler. The whole machine is the freestanding C++ core in
+`s20/core` (C API `s20_api.h`, the same code the Android app runs as WebAssembly); `plugins/s20/` is only the host: the
+faceplate photo with the LEDs, display and knobs drawn live on it, keys you click (Shift-click / right-click latches one
+for combinations) or play from the computer keyboard (the ? button shows the map), and a strip with power, SIMM, the
+floppy drive and its disk box (blank 2HD / 2DD disks, `.img` files, audio files put on a disk as samples, export),
+Fast disk and "Keep memory with project" (the S20's RAM is saved in the project).
+It is an instrument with a side-chain input (route a track into it to sample), MIDI in and MIDI out, plus a standalone app.
+Build just it: `cmake -S plugins -B build -DCMAKE_BUILD_TYPE=Release -DOMEGA_ONLY=S20`. Tests: `s20_proc_test <dir>`
+(boot, keys, MIDI at sample offsets, sampling from the input, FORMAT and disks, state round trip, a picture of the
+editor) and `s20_host_test "<The S20.vst3>" <dir>` (loads the built plugin like a DAW). Installers and the APK:
+`.github/workflows/s20-release.yml`, release `the-s20`.

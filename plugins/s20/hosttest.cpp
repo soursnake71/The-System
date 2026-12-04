@@ -1,5 +1,6 @@
 // Loads the built "The S20.vst3" like a DAW: buses, MIDI in/out, boot, a MIDI note on bank 1 (the 440 Hz test tone),
-// audio into the side-chain, state round trip, and a picture of the plugin's window.
+// state round trip, and the plugin's window opened (a hosted VST3 view can't be captured headless:
+// s20_proc_test draws the editor to a PNG instead).
 // usage: s20_host_test "<path>/The S20.vst3" <outdir>
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <juce_audio_formats/juce_audio_formats.h>
@@ -22,7 +23,7 @@ int main(int argc, char** argv) {
     std::printf("%s | %s | category %s | params %d | in buses %d (%d ch) out %d ch | midi in %d out %d\n", found[0]->name.toRawUTF8(),
                 found[0]->isInstrument ? "instrument" : "effect", found[0]->category.toRawUTF8(), (int) inst->getParameters().size(),
                 inst->getBusCount(true), inst->getTotalNumInputChannels(), inst->getTotalNumOutputChannels(), (int) inst->acceptsMidi(), (int) inst->producesMidi());
-    for (auto* p : inst->getParameters()) std::printf("  param: %s = %s\n", p->getName(64).toRawUTF8(), p->getCurrentValueAsText().toRawUTF8());
+    for (auto* p : inst->getParameters()) if (!p->getName(64).startsWith("MIDI CC")) std::printf("  param: %s = %s\n", p->getName(64).toRawUTF8(), p->getCurrentValueAsText().toRawUTF8());
     const int ch = juce::jmax(inst->getTotalNumInputChannels(), inst->getTotalNumOutputChannels());
     bool ok = true;
     auto render = [&](double secs, int note, const char* tag) {
@@ -49,11 +50,6 @@ int main(int argc, char** argv) {
     ok &= r2 > 0.01;
     if (auto* ed = inst->createEditorIfNeeded()) {
         std::printf("  editor %dx%d\n", ed->getWidth(), ed->getHeight());
-        juce::MessageManager::getInstance()->runDispatchLoopUntil(200);
-        auto img = ed->createComponentSnapshot(ed->getLocalBounds(), true, 1.0f);
-        const auto png = out.getChildFile("s20-host-editor.png"); png.deleteFile();
-        { juce::FileOutputStream os(png); juce::PNGImageFormat pf; pf.writeImageToStream(img, os); }
-        std::printf("  editor picture %s\n", png.getFullPathName().toRawUTF8());
         delete ed;
     }
     inst->releaseResources(); inst.reset();

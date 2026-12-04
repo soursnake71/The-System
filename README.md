@@ -40,3 +40,10 @@ Plug it in, open the Audio tab and tap Enable input. When Chrome asks, allow the
 - TB-303 stock-circuit behaviour from Robin Whittle's Devil Fish documentation, [firstpr.com.au](https://www.firstpr.com.au/rwi/dfish/).
 - Moog Taurus modeled from the Taurus Model 205A owner's & service manual and schematic, [archive.org](https://archive.org/details/Moog_Taurus_Model_205A_Owner_s_Service_Manual).
 - Drum kits and FX rack modeled from published circuit analyses and service documentation (Electric Druid, Sound On Sound, MAME's LinnDrum and DMX drivers, the PrimeTime, Effectron II, H910, MXR 113 and RMX16 manuals, Dattorro 1997). No factory samples are included.
+
+## The S20 (`/s20/`): Akai S20 phrase sampler
+An emulation of the Akai S20 (1996): 16 banks, sampling at 32 / 16 / 8 kHz, the edit matrix, the 4-track sequencer,
+MIDI, and the floppy drive (S20 disks and S900 / S1000 / S3000 library images), played on the real faceplate.
+One C++ core (`s20/core`) runs as WebAssembly in the Android app and natively in the plugin: VST3 (and AU on Mac)
+instrument plus a standalone app. Installers for Windows / Mac / Linux and the APK are in the `the-s20` release
+(built by `.github/workflows/s20-release.yml`). Behaviour: `s20/SPEC.md`.

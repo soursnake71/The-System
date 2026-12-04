@@ -1,12 +1,13 @@
 #include "S20Editor.h"
 #include "S20Layout.h"
 #include "BinaryData.h"
+#if JucePlugin_Build_Standalone
+ #include <juce_audio_utils/juce_audio_utils.h>
+ #include <juce_audio_plugin_client/Standalone/juce_StandaloneFilterWindow.h>
+#endif
 
 namespace s20plug {
 
-// the angle the knob caps' pointers have in the photo (radians from straight up): rotating the photo's cap by
-// (value angle - this) turns the printed pointer to the value
-static constexpr float PHOTO_POINTER_ANGLE = -1.5f;
 static constexpr int FACE_W = s20::FACE_W, FACE_H = s20::FACE_H;
 
 // computer keyboard -> panel keys (several codes may map to one key)
@@ -98,6 +99,12 @@ S20Editor::S20Editor(S20Processor& p) : AudioProcessorEditor(p), proc(p) {
     setSize(1000, (1000 * (FACE_H + STRIP_H)) / FACE_W);
     refreshStrip();
     startTimerHz(30);
+#if JucePlugin_Build_Standalone
+    // the standalone app mutes the input by default against feedback; the S20 never sends its input to the output
+    // (unless "Monitor input" is ticked), and sampling needs it
+    if (juce::JUCEApplicationBase::isStandaloneApp())
+        if (auto* h = juce::StandalonePluginHolder::getInstance()) h->getMuteInputValue().setValue(false);
+#endif
 }
 
 S20Editor::~S20Editor() {
@@ -174,7 +181,7 @@ void S20Editor::drawDisplay(juce::Graphics& g, const PanelState& p) {
     g.setColour(juce::Colour(0xff070b09));
     g.fillRoundedRectangle(D.x, D.y, D.w, D.h, 3.f);
     const juce::Colour lit(0xff58ff8c);
-    const float w = D.digitW, h = D.digitH, t = w * 0.17f, sl = D.slant;
+    const float w = D.digitW, h = D.digitH, t = w * 0.155f, sl = D.slant;
     for (int i = 0; i < 4; ++i) {
         const float x0 = D.digitX[i], y0 = D.digitY;
         auto P = [&](float u, float v) { return juce::Point<float>(x0 + u + sl * (1.f - v / h), y0 + v); };
@@ -198,7 +205,7 @@ void S20Editor::drawDisplay(juce::Graphics& g, const PanelState& p) {
             vseg(t / 2, t / 2 + gap, h / 2 - gap * .4f),      // f
             hseg(h / 2),                                   // g
         };
-        const auto dpc = P(w + t * 1.0f, h - t / 2);
+        const juce::Point<float> dpc(x0 + w + 4.6f, y0 + h - 1.8f);   // S20Layout.h: bottom-right corner + (4.6, -1.8)
         const uint8_t bits = p.power ? p.display[i] : 0;
         for (int k = 0; k < 7; ++k) {
             if (bits & (1 << k)) {
@@ -208,7 +215,7 @@ void S20Editor::drawDisplay(juce::Graphics& g, const PanelState& p) {
                 g.setColour(lit.withAlpha(.07f)); g.fillPath(seg[k]);
             }
         }
-        const float r = t * .55f;
+        const float r = 1.9f;
         if (bits & 0x80) {
             g.setColour(lit.withAlpha(.22f)); g.fillEllipse(dpc.x - r * 1.8f, dpc.y - r * 1.8f, r * 3.6f, r * 3.6f);
             g.setColour(lit); g.fillEllipse(dpc.x - r, dpc.y - r, r * 2, r * 2);
@@ -245,20 +252,23 @@ void S20Editor::drawDrive(juce::Graphics& g, const PanelState& p) {
     }
 }
 
+// the knob's top face is painted over the photo (its printed pointer) and the pointer bar drawn at the live angle
 void S20Editor::drawKnobs(juce::Graphics& g) {
     for (const auto& K : s20::KNOBS) {
         const float v = knobValue(K.knob);
         const float ang = K.angMin + v * (K.angMax - K.angMin);
-        // the photo's own cap, turned to the value
-        juce::Path disc; disc.addEllipse(K.cx - K.r, K.cy - K.r, K.r * 2, K.r * 2);
-        g.saveState();
-        g.reduceClipRegion(disc);
-        g.drawImageTransformed(face, juce::AffineTransform::rotation(ang - PHOTO_POINTER_ANGLE, K.cx, K.cy));
-        g.restoreState();
-        // a fine value mark on the rim so the position reads at any size
+        const float rx = K.r, ry = K.r * s20::KNOB_FACE_RY;
+        const uint32_t* c = K.knob == S20_KNOB_MAIN_VOLUME ? s20::KNOB_FACE_MAIN : s20::KNOB_FACE_REC;
+        auto col = [](uint32_t rgb) { return juce::Colour((juce::uint32) (0xff000000u | rgb)); };
+        juce::ColourGradient grad(col(c[0]), K.cx - rx * .7f, K.cy - ry * .7f, col(c[2]), K.cx + rx * .7f, K.cy + ry * .7f, false);
+        grad.addColour(.5, col(c[1]));
+        g.setGradientFill(grad);
+        g.fillEllipse(K.cx - rx - .6f, K.cy - ry - .6f, 2 * rx + 1.2f, 2 * ry + 1.2f);
+        // pointer bar: from near the centre to the rim, at the value's angle (ellipse-projected like the face)
         const float sx = std::sin(ang), sy = -std::cos(ang);
-        g.setColour(juce::Colours::black.withAlpha(.55f));
-        g.drawLine(K.cx + sx * K.r * .45f, K.cy + sy * K.r * .45f, K.cx + sx * K.r * .95f, K.cy + sy * K.r * .95f, 2.2f);
+        const juce::Line<float> bar(K.cx + sx * rx * .08f, K.cy + sy * ry * .08f, K.cx + sx * rx * .86f, K.cy + sy * ry * .86f);
+        g.setColour(juce::Colour(0x66000000)); g.drawLine(bar, K.r * .26f);
+        g.setColour(juce::Colour(0xfffffcf0)); g.drawLine(bar, K.r * .16f);
     }
 }
 
@@ -280,7 +290,7 @@ int S20Editor::keyAt(juce::Point<float> p) const {
     return -1;
 }
 int S20Editor::knobAt(juce::Point<float> p) const {
-    for (const auto& K : s20::KNOBS) if (p.getDistanceFrom({ K.cx, K.cy }) <= K.r * 1.4f) return K.knob;
+    for (const auto& K : s20::KNOBS) if (p.getDistanceFrom({ K.cx, K.cy }) <= K.r * 2.6f) return K.knob;   // cap and base
     return -1;
 }
 juce::RangedAudioParameter* S20Editor::knobParam(int knob) const { return proc.apvts.getParameter(knob == S20_KNOB_MAIN_VOLUME ? "volume" : "reclevel"); }

@@ -1,0 +1,150 @@
+# The S20 (Akai S20 phrase sampler emulation): the machine core (WebAssembly + native tests), the plugin and standalone
+# app with installers for Windows (setup .exe), macOS (.pkg) and Linux (.deb), and the Android APK, all attached to the
+# "the-s20" release. Runs on main and on claude/* and ccr-* branches so builds can be tried before merging.
+name: The S20 release
+on:
+  push:
+    branches: [main, 'claude/**', 'ccr-**']
+    paths: ['s20/**', 'plugins/s20/**', 'plugins/CMakeLists.txt', 'plugins/installer/*s20*', 'android/**', '.github/workflows/s20-release.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+env:
+  VERSION: '1.0.${{ github.run_number }}'
+jobs:
+  core:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Tools (clang, wasm-ld)
+        run: |
+          if ! command -v clang >/dev/null || ! command -v wasm-ld >/dev/null; then sudo apt-get update && sudo apt-get install -y clang lld; fi
+          clang --version | head -1
+      - name: Build s20.wasm
+        run: |
+          bash s20/core/build-wasm.sh
+          ls -la s20/s20.wasm
+      - name: Native tests (machine and floppy drive)
+        run: |
+          set -e
+          core=s20/core
+          if [ -f "$core/test.cpp" ]; then
+            # the test either includes the machine itself or links the C API
+            g++ -std=c++17 -O1 -g -Wall -fsanitize=address,undefined -I"$core" "$core/test.cpp" -o "$RUNNER_TEMP/s20test" 2>/dev/null \
+              || g++ -std=c++17 -O1 -g -Wall -fsanitize=address,undefined -I"$core" "$core/test.cpp" "$core/s20_c.cpp" -o "$RUNNER_TEMP/s20test"
+            "$RUNNER_TEMP/s20test" "$RUNNER_TEMP"
+          else
+            echo "no s20/core/test.cpp yet"
+          fi
+          if [ -f s20/tools/run-disktest.sh ]; then
+            sh s20/tools/run-disktest.sh "$RUNNER_TEMP/disk"
+          elif [ -f "$core/disktest.cpp" ]; then
+            g++ -std=c++17 -O1 -g -Wall -fsanitize=address,undefined -I"$core" "$core/disktest.cpp" -o "$RUNNER_TEMP/disktest"
+            mkdir -p "$RUNNER_TEMP/disk" && "$RUNNER_TEMP/disktest" "$RUNNER_TEMP/disk"
+          fi
+      - uses: actions/upload-artifact@v4
+        with: {name: s20-wasm, path: s20/s20.wasm, if-no-files-found: error}
+  plugins:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: windows-latest, name: Windows}
+          - {os: macos-latest, name: Mac}
+          - {os: ubuntu-22.04, name: Linux}
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Linux libraries
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libasound2-dev libx11-dev libxinerama-dev libxext-dev libxrandr-dev libxcursor-dev libfreetype6-dev libfontconfig1-dev libgl1-mesa-dev xvfb
+      - name: Configure
+        run: cmake -S plugins -B build -DCMAKE_BUILD_TYPE=Release -DOMEGA_ONLY=S20
+      - name: Build
+        run: cmake --build build --config Release --parallel 4
+      - name: Collect
+        shell: bash
+        run: |
+          mkdir -p out
+          find build -path '*Release/VST3/The S20.vst3' -prune -exec cp -R {} out/ \;
+          find build -path '*Release/Standalone/*' -prune \( -name 'The S20' -o -name 'The S20.exe' -o -name 'The S20.app' \) -exec cp -R {} out/ \;
+          if [ "$RUNNER_OS" = macOS ]; then find build -path '*Release/AU/The S20.component' -prune -exec cp -R {} out/ \; ; fi
+          ls -la out
+      - name: Windows installer
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" "/DBuildDir=$PWD\out" "/DAppVer=$env:VERSION" /O"$PWD" plugins\installer\s20.iss
+          Get-ChildItem The-S20-Setup-Windows.exe
+      - name: Mac installer
+        if: runner.os == 'macOS'
+        run: bash plugins/installer/make-pkg-mac-s20.sh out "$VERSION" The-S20-Mac.pkg
+      - name: Linux package
+        if: runner.os == 'Linux'
+        run: |
+          bash plugins/installer/make-deb-s20.sh out "$VERSION" s20/icon-512.png the-s20_amd64.deb
+          sudo dpkg -i the-s20_amd64.deb && ls /usr/lib/vst3
+      - uses: actions/upload-artifact@v4
+        with:
+          name: s20-${{ matrix.name }}
+          path: |
+            The-S20-Setup-Windows.exe
+            The-S20-Mac.pkg
+            the-s20_amd64.deb
+          if-no-files-found: error
+      # after the upload, so a failing test still leaves the installers to look at
+      - name: Test (processor with the core, and the .vst3 loaded like a DAW)
+        if: runner.os == 'Linux'
+        run: |
+          cmake --build build --config Release --parallel 4 --target s20_proc_test s20_host_test
+          mkdir -p shots
+          xvfb-run -a build/s20_proc_test_artefacts/Release/s20_proc_test shots
+          xvfb-run -a build/s20_host_test_artefacts/Release/s20_host_test "out/The S20.vst3" shots
+      - uses: actions/upload-artifact@v4
+        if: always() && runner.os == 'Linux'
+        with: {name: s20-test-pictures, path: shots, if-no-files-found: ignore}
+  apk:
+    needs: core
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: {name: s20-wasm, path: s20}
+      - uses: actions/setup-java@v4
+        with: {distribution: temurin, java-version: '17'}
+      - uses: gradle/actions/setup-gradle@v4
+        with: {gradle-version: '8.14.3'}
+      - name: Build
+        run: |
+          export ANDROID_HOME="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          echo "sdk.dir=$ANDROID_HOME" > android/local.properties
+          ls -la s20/s20.wasm
+          gradle -p android assembleS20Debug --no-daemon
+          cp android/app/build/outputs/apk/s20/debug/app-s20-debug.apk the-s20.apk
+      - uses: actions/upload-artifact@v4
+        with: {name: s20-Android, path: the-s20.apk, if-no-files-found: error}
+  publish:
+    needs: [core, plugins, apk]
+    # publish whatever built: a Mac runner that never starts shouldn't hold back the Windows, Linux and Android files
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with: {path: dl, merge-multiple: true}
+      - name: Release
+        env: {GH_TOKEN: '${{ github.token }}', GH_REPO: '${{ github.repository }}'}
+        run: |
+          rm -f dl/*.png dl/*.wasm dl/*.img dl/*.wav
+          ls -la dl
+          if [ -z "$(ls -A dl 2>/dev/null)" ]; then echo "nothing built"; exit 1; fi
+          notes="The S20 $VERSION (from ${GITHUB_REF_NAME}, ${GITHUB_SHA::7}): an emulation of the Akai S20 phrase sampler.
+
+          - Windows: The-S20-Setup-Windows.exe installs the VST3 instrument into C:\\Program Files\\Common Files\\VST3 and the standalone app. Windows may warn about an unknown publisher: More info > Run anyway.
+          - Mac: The-S20-Mac.pkg installs the VST3, the Audio Unit and the app. It isn't notarized: right-click the .pkg > Open, or allow it in System Settings > Privacy & Security.
+          - Linux: sudo apt install ./the-s20_amd64.deb (VST3 in /usr/lib/vst3, the app in the menu as The S20).
+          - Android: open the-s20.apk on the phone and allow installing from your browser or files app. Works offline; USB MIDI and USB audio input.
+
+          In a DAW: load The S20 as an instrument. Its audio input is a side-chain: route a track into it to sample (REC, then a bank key). MIDI in plays the banks (C3 = original pitch); MIDI out sends NOTE ASSIGN / THRU. The floppy drive is under the faceplate: Disk box... > New blank disk, then EDIT > DISK > FORMAT; .img files (S20, S900/S950, S1000/S1100, S3000 library disks) load directly; audio files can be put onto a disk as samples. Keys: click (Shift-click or right-click latches a key for combinations), or the computer keyboard (the ? button shows the map)."
+          gh release view the-s20 >/dev/null 2>&1 || gh release create the-s20 --title "The S20 (latest)" --notes "$notes" --target "$GITHUB_SHA"
+          gh release edit the-s20 --notes "$notes"
+          gh release upload the-s20 dl/* --clobber
