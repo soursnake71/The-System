@@ -200,3 +200,87 @@ a power cycle), floppy drive (insert/eject, write-protect tab, drive LED, disk b
 `.img` / S20 disk image files, put WAV/AIFF files onto a disk as `S` sample files, export a disk image), audio input
 device, MIDI in/out device, "Fast disk", "Keep memory when closed" (plugin state / app storage), input monitor
 (the S20 has no input monitoring through OUTPUT: off by default).
+
+## Core decisions
+These are choices the manual leaves open, made by the core (`s20/core/S20.h`).
+
+### Numbers and controls
+- **Loop length clamp.** LOOP LENGTH is clamped to [1, END], not to [1, LENGTH]. This keeps reachable the DISCARD case where the loop is longer than the length.
+- **Display alignment.** Words are left-aligned and values right-aligned.
+- **COARSE.** COARSE steps by ×100 display units on numeric parameters. On NOTE ASSIGN it steps the base by ±1. List parameters ignore COARSE.
+- **Tempo.** NEW TEMPO steps by 1.0 at or above 1000. Tap and stutter tempo defaults to 120.0, and the stutter period comes from the tap tempo.
+- **Knob tapers.**
+  - MAIN VOLUME: dB = -60·(1-v), and 0 is mute. Default 1.0.
+  - REC LEVEL: dB = -60+72·v, so 0.8333 is unity. Default 0.8333.
+  - Both are smoothed.
+  - A 7 Hz DC-blocking high-pass sits on the output.
+- **Meter.** Decays at 0.067 dB/ms. The peak dot holds for 1.5 s.
+- **Message times.** The trigger value blinks over a 100 ms window. FuLL, Err and noFo show for 1.5 s, donE for 0.6 s, and a save code for 2 s.
+- **Key repeat.** -/+ auto-repeat starts after 400 ms at 12 steps/s and speeds up to 40 steps/s after 2 s.
+
+### Keys and modes
+- **REC in Sampling.** A short REC tap (under 400 ms, with no -/+ used) leaves Sampling. A long hold only shows fs.
+- **Sequencer REC standby.**
+  - REC enters standby on the first empty track.
+  - Holding REC and using -/+ selects the track.
+  - A short tap of REC (under 400 ms, with no -/+ while held) cancels standby.
+  - A bank key, or PLAY, starts recording.
+- **PLAY held.** While PLAY is held the display shows " ALL" or "tr n" (the selection).
+  - Pressing PLAY starts playback of the selection.
+  - Changing the selection with -/+ while PLAY is held restarts playback with the new selection.
+  - Selecting an empty track is silent until a non-empty selection is reached.
+  - Playback ends after the last event.
+
+### Voices
+- **Stealing.** Voices that are already fading are stolen first, then priority 0, then 1, then HiGH, oldest first.
+  - A stolen voice is cut at once.
+  - A mono retrigger fades the old voice over 2 ms.
+  - ALL STOP fades over 160 samples. RELEASE 0 is a 64-sample fade.
+  - RELEASE 1..99 is exponential, reaching -60 dB at 0.01·1.0715^R s. RELEASE 100 sustains.
+- **Reverse looping.** It wraps within the loop region only when the play position crosses the loop start.
+- **MIDI.**
+  - CC7 curve is (v/127)², default 127.
+  - Panel-triggered voices use the bank's MIDI channel (omni counts as channel 1).
+  - Pitch bend applies even with CONSTANT PITCH.
+
+### Sampling and RESAMPLE
+- **Low sample rates.** Recordings at 16 kHz and 8 kHz go through half-band and quarter-band decimators. Their group delay (T/2) is lost at the end of the take.
+- **Mono input.** With a mono input (`in_r == NULL`), R is 0.
+- **Input quantisation.** Input is truncated (floor).
+- **RESAMPLE.**
+  - It runs as a chunked job (1024 frames per ms). Keys are ignored while it runs.
+  - It needs fs ≥ 8000.
+  - A non-standard rate shows as SAnn.
+
+### Disk
+- **Idle displays.** LoAd / SAuE / dEL / Frnt.
+- **Entry codes.** "A1. 5" (ALL), "S  1" (sample), "SE 1" (sequence), "S9 n" (Akai).
+- **Payload formats.**
+  - Formats are documented at the top of S20.h: ALL 'S20A', Sample 'S20S', Sequence 'S20Q', Snapshot 'S20M'.
+  - In the ALL header, the bank mask is at +6 and the sequence bytes are at +12.
+  - Virtual An.bb / An.SE entries open the ALL payload at byte 0.
+- **What a load restores.**
+  - A sample file keeps its saved parameters, PROG NO included.
+  - An.bb loads with default parameters.
+  - An Akai load maps start/end/loop points, loop mode and tune.
+- **Edge cases.**
+  - Copying a bank onto itself shows donE. Copying an empty bank does nothing.
+  - An SA save of an empty bank shows "----".
+  - Deleting a virtual entry gives Err.
+  - A Prot status blocks the REC advance when formatting.
+- **S01 LEVEL-0 rule.** Not implemented: the disk layer has no S01 kind.
+
+### Host API
+- **Power on.** `s20_create` powers the machine on and runs the boot sequence, autoload included.
+- **Snapshots.** Loading a snapshot skips autoload.
+- **`s20_disk_put_sample`.**
+  - The name is ignored, because the Disk API has no name field.
+  - Float input is quantised by rounding.
+- **Added exports** (not in s20_api.h):
+  - `s20_layout_keys/leds/display/knobs/face` (in s20_layout_api.h).
+  - Wasm-only `s20_wasm_arena(size)`, `s20_wasm_buffer(n)` and `s20_panel_size()`.
+
+### DSP
+- **Resamplers.** Kaiser windowed-sinc at 90 dB.
+  - They use exact polyphase where the rate ratio allows. Otherwise they use 1024 interpolated phases.
+  - DAC passband is 14.5 kHz and stopband 16 kHz. Below a 32 kHz host rate the edges become 0.453·R / 0.5·R.

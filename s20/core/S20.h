@@ -297,7 +297,7 @@ public:
     resetGlobals();
     mode = M_PLAY; booting = true; snapshotLoaded = false;
     lastPlayed = 0; editBank = 0; curCol = 0; curRow = 0;
-    msgUntil = 0; ds = DS_IDLE; job = J_NONE; seqState = SQ_IDLE;
+    msgUntil = 0; ds = DS_IDLE; job = J_NONE; seqState = SQ_IDLE; seqRecArm = seqRecAdj = seqHoldPlay = false; seqRecPressMs = 0;
     tapN = 0; tapTempo10 = 1200; stutterBank = -1; pmFirst = -1;
     sampState = SS_STANDBY; recBank = -1;
     midiRs = 0; midiNd = 0; inSysex = false; sysLeft = 0; moR = moW = 0;
@@ -1145,7 +1145,12 @@ public:
     }
     switch (k) {
       case S20K_REC:
-        if (!down) break;
+        if (!down) {
+          // Standby is cancelled by a short REC tap; holding REC (with or without -/+) selects the track.
+          if (seqState == SQ_RECSTBY && seqRecArm && !seqRecAdj && msNow - seqRecPressMs < 400) seqState = SQ_IDLE;
+          seqRecArm = false; break;
+        }
+        seqRecArm = false;
         if (kheld[S20K_ERASE] && seqState != SQ_REC) {
           if (seqState == SQ_PLAY) stopSeqPlay();
           tn[delTrack] = 0; setMsg("donE", 600, false, false); break;
@@ -1154,14 +1159,14 @@ public:
           int t = firstEmpty(0, 1);
           if (t < 0) { setMsg("FuLL", 1500, true, false); break; }
           recTrack = t; seqState = SQ_RECSTBY;
-        } else if (seqState == SQ_RECSTBY) seqState = SQ_IDLE;
+        } else if (seqState == SQ_RECSTBY) { seqRecArm = true; seqRecAdj = false; seqRecPressMs = msNow; }
         else if (seqState == SQ_REC) stopSeqRec();
         break;
       case S20K_HOLD:
         if (seqState == SQ_REC) { recordEvent(k, down); perfKey(SRC_PANEL, k, down); break; }
-        if (!down) break;
+        if (!down) { seqHoldPlay = false; break; }
         if (seqState == SQ_RECSTBY) startSeqRec();
-        else if (seqState == SQ_IDLE) startPlay();
+        else if (seqState == SQ_IDLE) { seqHoldPlay = true; startPlay(); }
         break;
       case S20K_REVERSE: case S20K_STOP:
         if (seqState == SQ_REC) recordEvent(k, down);
@@ -1187,10 +1192,12 @@ public:
     return -1;
   }
   void seqAdjust(int dir) {
-    if (kheld[S20K_REC] && seqState == SQ_RECSTBY) { int t = firstEmpty(recTrack + dir, dir); if (t >= 0) recTrack = t; return; }
+    if (kheld[S20K_REC] && seqState == SQ_RECSTBY) { seqRecAdj = true; int t = firstEmpty(recTrack + dir, dir); if (t >= 0) recTrack = t; return; }
     if (kheld[S20K_HOLD] && seqState != SQ_REC) {
       playSel = (uint8_t)clampv(playSel + dir, 0, 4);
+      // while PLAY is held the new selection (re)starts; an empty track selection is silent until another is chosen
       if (seqState == SQ_PLAY) { stopSeqPlay(); startPlay(); }
+      else if (seqHoldPlay && seqState == SQ_IDLE) startPlay();
       return;
     }
     if (kheld[S20K_ERASE]) { delTrack = (uint8_t)clampv(delTrack + dir, 0, 3); return; }
@@ -2126,6 +2133,7 @@ public:
   // ---------------------------------------------------------------- state
   enum { SS_STANDBY = 0, SS_WAIT, SS_ARMED, SS_REC };
   enum { SQ_IDLE = 0, SQ_RECSTBY, SQ_REC, SQ_PLAY };
+  bool seqRecArm, seqRecAdj, seqHoldPlay; uint32_t seqRecPressMs;
   enum { DS_IDLE = 0, DS_LIST, DS_CONFIRM, DS_RUN, DS_CON, DS_SAVETYPE, DS_SAVEGO, DS_SAVEFULL, DS_SAVECLEA, DS_DFLP,
          DS_FMTSTAT, DS_FMTTYPE, DS_FMTGO, DS_FMTRUN, DS_FMTBLANK };
   enum { J_NONE = 0, J_LOAD, J_AKAI, J_SAVE, J_FORMAT, J_FMTBLANK, J_RESAMPLE };
