@@ -262,7 +262,12 @@ ProOneEditor::ProOneEditor(ProOneProcessor& p) : AudioProcessorEditor(p), proc(p
     P0.addAndMakeVisible(search); search.setBounds(220, 6, 300, 30); search.setTextToShowWhenEmpty("Search", juce::Colours::grey); search.onTextChange = [this] { refreshPresetList(); };
     for (auto* b : {&saveUserB, &loadUserB, &initB, &randB}) P0.addAndMakeVisible(b);
     saveUserB.setBounds(530, 6, 140, 30); loadUserB.setBounds(676, 6, 140, 30); initB.setBounds(822, 6, 70, 30); randB.setBounds(898, 6, 90, 30);
-    model.ed = this; list.setModel(&model); list.setRowHeight(26); P0.addAndMakeVisible(list); list.setBounds(10, 42, 1580, 306);
+    model.ed = this; list.setModel(&model); list.setRowHeight(26); P0.addAndMakeVisible(list); list.setBounds(10, 42, 1580, kRows * 26);
+    list.getViewport()->setScrollBarsShown(false, false, false, false);   // no scrolling: the list pages
+    for (auto* b : {&pgPrev, &pgNext}) P0.addAndMakeVisible(b);
+    P0.addAndMakeVisible(pgInfo); pgInfo.setJustificationType(juce::Justification::centred);
+    pgPrev.setBounds(1400, 6, 40, 30); pgInfo.setBounds(1444, 6, 100, 30); pgNext.setBounds(1548, 6, 40, 30);
+    pgPrev.onClick = [this] { page--; showPage(); }; pgNext.onClick = [this] { page++; showPage(); };
     list.setColour(juce::ListBox::backgroundColourId, juce::Colour(0xff151517));
     initB.onClick = [this] { for (int k = 0; k < NP; ++k) proc.setParam(k, PDEFS[k].def); };
     randB.onClick = [this] {
@@ -376,14 +381,21 @@ void ProOneEditor::resized() {
 }
 void ProOneEditor::showTab(int t) { tab = t; for (int k = 0; k < 4; ++k) panes[k].setVisible(k == t); }
 void ProOneEditor::refreshPresetList() {
-    shown.clear();
+    matching.clear();
     const auto c = catBox.getText(); const auto q = search.getText().toLowerCase();
     for (int i = 0; i < kPresets; ++i) {
         if (c != "All" && c.isNotEmpty() && c != juce::String(juce::CharPointer_UTF8(PRESETS[i].cat))) continue;
         if (q.isNotEmpty() && !juce::String(juce::CharPointer_UTF8(PRESETS[i].name)).toLowerCase().contains(q)) continue;
-        shown.push_back(i);
+        matching.push_back(i);
     }
-    list.updateContent(); list.repaint();
+    page = 0; showPage();
+}
+void ProOneEditor::showPage() {
+    const int pages = std::max(1, ((int) matching.size() + kRows - 1) / kRows);
+    page = juce::jlimit(0, pages - 1, page);
+    shown.assign(matching.begin() + std::min((int) matching.size(), page * kRows), matching.begin() + std::min((int) matching.size(), page * kRows + kRows));
+    pgInfo.setText(juce::String(page + 1) + " / " + juce::String(pages), juce::dontSendNotification);
+    list.deselectAllRows(); list.updateContent(); list.repaint();
 }
 void ProOneEditor::editSeq(std::function<void(std::vector<Step>&)> f) { auto s = proc.seq(grid.slot); f(s); proc.setSeq(grid.slot, s); }
 void ProOneEditor::stepKey(int note) {

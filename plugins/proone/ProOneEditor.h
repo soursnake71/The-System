@@ -84,7 +84,10 @@ private:
     // presets
     juce::ComboBox catBox; juce::TextEditor search; juce::ListBox list;
     struct ListModel : juce::ListBoxModel { ProOneEditor* ed = nullptr; int getNumRows() override; void paintListBoxItem(int, juce::Graphics&, int, int, bool) override; void selectedRowsChanged(int) override; } model;
-    std::vector<int> shown;
+    std::vector<int> shown, matching;   // the page on screen, and every preset that matches the filter
+    int page = 0; static constexpr int kRows = 11;
+    juce::TextButton pgPrev { "<" }, pgNext { ">" }; juce::Label pgInfo;
+    void showPage();
     juce::TextButton saveUserB { "Save preset..." }, loadUserB { "Load preset..." }, initB { "Init" }, randB { "Random" };
     // sequencer
     StepGrid grid;

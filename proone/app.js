@@ -125,8 +125,39 @@ drawBend(0); drawMod(0);
   const [m, s, pl] = o.children; const show = () => s.textContent = 'OCT ' + (S.oct > 0 ? '+' : '') + S.oct;
   m.onclick = () => { S.oct = Math.max(-3, S.oct - 1); show(); }; pl.onclick = () => { S.oct = Math.min(3, S.oct + 1); show(); }; show(); S.showOct = show; }
 
-function fit(){ const w = $('#faceWrap').clientWidth, s = w / 1600; face.style.transform = `scale(${s})`; $('#faceWrap').style.height = (1000 * s) + 'px'; }
-addEventListener('resize', fit); fit();
+/* ---------------- layout: nothing ever scrolls ----------------
+   The faceplate scales to fit; the panels get what's left: below it on tall screens, beside it on wide ones,
+   under a smaller faceplate on tablets, or over it (from the menu button) when the screen is too short for both.
+   A panel that is still too big for its space is shrunk to fit; the preset list pages instead of scrolling. */
+function layout(){
+  const m = $('#main'), W = m.clientWidth, H = m.clientHeight, fw = $('#faceWrap'), pn = $('#panel');
+  let fc = [0, 0, W, W / 1.6], pane = null;
+  const stackH = H - W / 1.6, sideW = W - 1.6 * H;
+  if (stackH >= 220) pane = [0, W / 1.6, W, stackH];
+  else if (sideW >= 420) { fc = [0, 0, 1.6 * H, H]; pane = [1.6 * H, 0, sideW, H]; }
+  else if (H >= 560) { const ph = Math.max(260, H * .42), fh = Math.min(H - ph, W / 1.6); fc = [(W - fh * 1.6) / 2, 0, fh * 1.6, fh]; pane = [0, fh, W, H - fh]; }
+  else { const k = Math.min(W / 1.6, H); fc = [(W - k * 1.6) / 2, (H - k) / 2, k * 1.6, k]; }
+  document.body.classList.toggle('overlay', !pane);
+  if (!pane) pane = [0, 0, W, H];
+  Object.assign(fw.style, {left: fc[0] + 'px', top: fc[1] + 'px', width: fc[2] + 'px', height: fc[3] + 'px'});
+  face.style.transform = `scale(${fc[2] / 1600})`;
+  Object.assign(pn.style, {left: pane[0] + 'px', top: pane[1] + 'px', width: pane[2] + 'px', height: pane[3] + 'px'});
+  refit();
+}
+// shrink the open panel until it fits its box (never a scrollbar)
+let fitQ = 0;
+function refit(){ cancelAnimationFrame(fitQ); fitQ = requestAnimationFrame(fitPane); }
+function fitPane(){
+  const box = $('#panes'), p = $('.pane.on'); if (!p || !box.clientWidth) return;
+  const bw = box.clientWidth, bh = box.clientHeight;
+  if (p.classList.contains('flex')){ p.style.transform = ''; p.style.width = ''; p.style.height = ''; pagePresets(); return; }
+  const fits = k => { p.style.transform = 'none'; p.style.width = (bw / k) + 'px'; p.style.height = 'auto'; return p.scrollHeight * k <= bh + .5 && p.scrollWidth * k <= bw + .5; };
+  let k = 1;
+  if (!fits(1)){ let lo = .15, hi = 1; for (let it = 0; it < 8; it++){ const mid = (lo + hi) / 2; if (fits(mid)) lo = mid; else hi = mid; } k = lo; }
+  p.style.width = (bw / k) + 'px'; p.style.height = (bh / k) + 'px'; p.style.transform = `scale(${k})`;
+}
+addEventListener('resize', layout); addEventListener('orientationchange', () => setTimeout(layout, 200));
+if (window.visualViewport) visualViewport.addEventListener('resize', layout);
 
 /* ---------------- notes ---------------- */
 function noteOn(n, vel, src){
@@ -181,25 +212,42 @@ function showName(){
   const n = S.preset >= 0 ? `${String(S.preset + 1).padStart(3, '0')} ${S.name}` : S.name;
   $('#pname').innerHTML = `${n.replace(/</g, '&lt;')} <small>${S.preset >= 0 ? PRESETS[S.preset].cat : 'user'}</small>`;
 }
-let cat = 'All';
+let cat = 'All', page = 0, shownItems = [];
 function drawPresets(){
   const cats = ['All', 'User', ...new Set(PRESETS.map(p => p.cat))], q = $('#psearch').value.toLowerCase();
-  $('#cats').innerHTML = cats.map(c => `<button class="sm ${c === cat ? 'on' : ''}" data-c="${c}">${c}</button>`).join('');
-  $$('#cats button').forEach(b => b.onclick = () => { cat = b.dataset.c; drawPresets(); });
-  let html = '';
-  if (cat === 'All' || cat === 'User') S.user.forEach((u, j) => { if (!q || u.name.toLowerCase().includes(q)) html += `<div data-u="${j}">★ ${u.name.replace(/</g, '&lt;')}<small>user</small></div>`; });
-  if (cat !== 'User') PRESETS.forEach((p, j) => { if ((cat === 'All' || p.cat === cat) && (!q || p.name.toLowerCase().includes(q))) html += `<div data-i="${j}" class="${j === S.preset ? 'on' : ''}">${String(j + 1).padStart(3, '0')} ${p.name}<small>${p.cat}</small></div>`; });
-  $('#plist').innerHTML = html;
+  if ($('#cats').options.length !== cats.length) $('#cats').innerHTML = cats.map(c => `<option>${c}</option>`).join('');
+  $('#cats').value = cat;
+  shownItems = [];
+  if (cat === 'All' || cat === 'User') S.user.forEach((u, j) => { if (!q || u.name.toLowerCase().includes(q)) shownItems.push(`<div data-u="${j}" title="user">★ ${u.name.replace(/</g, '&lt;')}</div>`); });
+  if (cat !== 'User') PRESETS.forEach((p, j) => { if ((cat === 'All' || p.cat === cat) && (!q || p.name.toLowerCase().includes(q))) shownItems.push(`<div data-i="${j}" class="${j === S.preset ? 'on' : ''}" title="${p.cat}">${String(j + 1).padStart(3, '0')} ${p.name}</div>`); });
+  pagePresets();
+}
+// as many presets as fit in the list's box, one page at a time
+function perPage(){ const L = $('#plist'); return [Math.max(1, Math.floor((L.clientWidth + 4) / 174)), Math.max(1, Math.floor((L.clientHeight + 4) / 34))]; }
+function pagePresets(showCurrent){
+  const L = $('#plist'); if (!L.clientWidth) return;
+  const [cols, rows] = perPage(), n = cols * rows, pages = Math.max(1, Math.ceil(shownItems.length / n));
+  if (showCurrent){ const j = shownItems.findIndex(h => h.includes(`data-i="${S.preset}"`)); if (j >= 0) page = Math.floor(j / n); }
+  page = Math.min(Math.max(0, page), pages - 1);
+  L.style.gridTemplateColumns = `repeat(${cols}, minmax(0, 1fr))`;
+  L.innerHTML = shownItems.slice(page * n, page * n + n).join('');
+  $('#pgInfo').textContent = `${page + 1} / ${pages}`;
   $$('#plist div').forEach(d => d.onclick = () => { if (d.dataset.u != null) loadUser(S.user[+d.dataset.u]); else { loadPreset(+d.dataset.i); midiOutProgram(+d.dataset.i); } });
 }
-$('#psearch').oninput = drawPresets;
+$('#cats').onchange = () => { cat = $('#cats').value; page = 0; drawPresets(); };
+$('#pgPrev').onclick = () => { page--; pagePresets(); };
+$('#pgNext').onclick = () => { page++; pagePresets(); };
+$('#plist').addEventListener('wheel', e => { e.preventDefault(); page += e.deltaY > 0 ? 1 : -1; pagePresets(); }, {passive: false});
+{ let x0 = null; $('#plist').addEventListener('touchstart', e => { x0 = e.touches[0].clientX; }, {passive: true});
+  $('#plist').addEventListener('touchend', e => { if (x0 == null) return; const dx = e.changedTouches[0].clientX - x0; if (Math.abs(dx) > 50){ page += dx < 0 ? 1 : -1; pagePresets(); } x0 = null; }, {passive: true}); }
+$('#psearch').oninput = () => { page = 0; drawPresets(); };
 $('#prev').onclick = () => loadPreset((S.preset - 1 + PRESETS.length) % PRESETS.length);
 $('#next').onclick = () => loadPreset((S.preset + 1) % PRESETS.length);
-$('#pname').onclick = () => { $('[data-t=presets]').click(); $('#plist .on')?.scrollIntoView({block: 'center'}); };
+$('#pname').onclick = () => { $('[data-t=presets]').click(); pagePresets(true); };
 $('#pinit').onclick = () => loadPreset(-1);
 $('#psave').onclick = () => {
   const name = prompt('Name for this preset', S.name.replace(/ · .*/, '') + ' (mine)'); if (!name) return;
-  S.user.push({name, v: Array.from(S.p), seqs: S.seqs}); store.set('user', S.user); S.name = name; S.preset = -1; showName(); cat = 'User'; drawPresets(); toast('Saved');
+  S.user.push({name, v: Array.from(S.p), seqs: S.seqs}); store.set('user', S.user); S.name = name; S.preset = -1; showName(); cat = 'User'; page = 0; drawPresets(); toast('Saved');
 };
 $('#pexport').onclick = () => saveFile(new TextEncoder().encode(JSON.stringify({format: 'pro-one', presets: S.user}, null, 1)), 'Pro One user presets.json', 'application/json');
 $('#pimport').onclick = () => pickFile(async f => {
@@ -266,7 +314,9 @@ sel('clock', 'clock'); sel('clkDiv', 'clkDiv'); range('swing', 'swing'); range('
 $('#bpm').onchange = () => setP(P.bpm, +$('#bpm').value);
 
 /* ---------------- tabs ---------------- */
-$$('#tabs button').forEach(b => b.onclick = () => { $$('#tabs button').forEach(x => x.classList.toggle('on', x === b)); $$('.pane').forEach(p => p.classList.toggle('on', p.id === 't-' + b.dataset.t)); });
+$$('#tabs button[data-t]').forEach(b => b.onclick = () => { $$('#tabs button[data-t]').forEach(x => x.classList.toggle('on', x === b)); $$('.pane').forEach(p => p.classList.toggle('on', p.id === 't-' + b.dataset.t)); document.body.classList.add('open'); refit(); });
+$('#menu').onclick = () => { document.body.classList.toggle('open'); refit(); };
+$('#close').onclick = () => { document.body.classList.toggle('open', false); };
 
 /* ---------------- sequencer editor ---------------- */
 function drawSeqButtons(){
@@ -281,6 +331,7 @@ function drawSeq(){
   if (!s.length) h = '<span class="hint" style="grid-column:1/-1">Empty. Record mode + play the keys, or type below, or import a MIDI file.</span>';
   g.innerHTML = h; $$('#grid div').forEach(d => d.onclick = () => { S.sel = +d.dataset.j === S.sel ? -1 : +d.dataset.j; drawSeq(); });
   $('#seqText').value = seqText(s);
+  refit();
 }
 const pushSeq = () => { post({t: 'seq', seqs: S.seqs}); persist(); drawSeq(); };
 $('#s1').onclick = () => { setP(P.seq, 0); S.slot = 0; post({t: 'panic'}); drawSeq(); };
@@ -305,7 +356,7 @@ $('#play').onclick = togglePlay;
 $('#panic').onclick = () => { post({t: 'panic'}); downKeys.forEach(k => keyUp(k)); for (let c = 0; c < 16; c++) midiOut([0xb0 | c, 123, 0]); if (S.playing) togglePlay(); };
 $('#rec').onclick = () => {
   if (!S.rec){ S.rec = {t0: performance.now(), ev: [], bpm: S.p[P.bpm]}; $('#rec').classList.add('on'); $('#rec').textContent = '■ Stop Rec'; toast('Recording MIDI: play'); return; }
-  const r = S.rec; S.rec = null; $('#rec').classList.remove('on'); $('#rec').textContent = '● Rec MIDI';
+  const r = S.rec; S.rec = null; $('#rec').classList.remove('on'); $('#rec').textContent = '● Rec';
   if (!r.ev.length){ toast('Nothing was played'); return; }
   const tpm = 480 * r.bpm / 60000, t0 = r.ev[0].t;
   const ev = r.ev.map(e => ({t: (e.t - t0) * tpm, d: e.d}));
@@ -347,7 +398,7 @@ const outCh = () => Math.max(0, (+$('#midiCh').value || 1) - 1);
 function midiOut(bytes){ const id = $('#midiOut').value; if (M && id) try { M.send(id, bytes); } catch (e){} }
 function midiOutProgram(i){ if ($('#midiThru').checked) midiOut([0xc0 | outCh(), i & 127]); }
 function drawCC(){
-  $('#ccTable').innerHTML = '<tr><td><b>CC</b></td><td><b>Control</b></td></tr>' + Object.entries(S.ccMap).sort((a, b) => a[0] - b[0]).map(([cc, id]) => `<tr><td>${cc}</td><td>${id === 'wheel' ? 'Mod wheel' : PARAMS[P[id]][1]}</td></tr>`).join('');
+  $('#ccTable').innerHTML = Object.entries(S.ccMap).sort((a, b) => a[0] - b[0]).map(([cc, id]) => `<div><b>CC ${cc}</b> ${id === 'wheel' ? 'Mod wheel' : PARAMS[P[id]][1]}</div>`).join(''); refit();
 }
 function markLearn(i){ document.querySelectorAll('.learn').forEach(x => x.classList.remove('learn')); if (i >= 0 && ui[i]) ui[i].classList.add('learn'); }
 $('#learn').onclick = () => { S.learn = !S.learn; S.learnParam = -1; $('#learn').classList.toggle('on', S.learn); $('#learnHint').textContent = S.learn ? 'Move a control on screen' : ''; markLearn(-1); };
@@ -447,6 +498,6 @@ function status(m){
 }
 
 /* ---------------- go ---------------- */
-refreshAll(); drawPresets(); drawSeq(); drawCC(); showName(); $('#bpm').value = Math.round(S.p[P.bpm]);
+layout(); refreshAll(); drawPresets(); drawSeq(); drawCC(); showName(); $('#bpm').value = Math.round(S.p[P.bpm]);
 // on-screen keys fill a selected step instead of playing it into the sequence
 for (const k in keyEls) keyEls[k].addEventListener('pointerdown', () => { if (S.sel >= 0 && $('#t-seq').classList.contains('on')) stepSet(keyBase() + +k); }, true);
