@@ -1,0 +1,48 @@
+# XcodeGen spec for the iPhone / iPad app: `cd dragonstomper/ios && xcodegen generate`, then open
+# Dragonstomper.xcodeproj. The web game is copied into the app at build time (see "Bundle the game"),
+# so it plays offline.
+name: Dragonstomper
+options:
+  bundleIdPrefix: com.thesystem
+  deploymentTarget: {iOS: "15.0"}
+settings:
+  base:
+    MARKETING_VERSION: "1.1.0"
+    CURRENT_PROJECT_VERSION: "1"
+    SWIFT_VERSION: "5.0"
+    TARGETED_DEVICE_FAMILY: "1,2"
+    CODE_SIGNING_ALLOWED: "NO"
+    ENABLE_USER_SCRIPT_SANDBOXING: "NO"
+targets:
+  Dragonstomper:
+    type: application
+    platform: iOS
+    sources: [Dragonstomper]
+    info:
+      path: Dragonstomper/Info.plist
+      properties:
+        CFBundleDisplayName: "Dragonstomper"
+        UILaunchScreen: {UIColorName: ""}
+        UIStatusBarHidden: true
+        UIViewControllerBasedStatusBarAppearance: true
+        UIRequiresFullScreen: true
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationLandscapeRight, UIInterfaceOrientationLandscapeLeft]
+        UISupportedInterfaceOrientations~ipad: [UIInterfaceOrientationLandscapeRight, UIInterfaceOrientationLandscapeLeft]
+        GCSupportedGameControllers: [{ProfileName: ExtendedGamepad}]
+        GCSupportsControllerUserInteraction: true
+        ITSAppUsesNonExemptEncryption: false
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.thesystem.dragonstomper
+        PRODUCT_NAME: Dragonstomper
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+    postBuildScripts:
+      - name: Bundle the game
+        basedOnDependencyAnalysis: false
+        script: |
+          # the web game (minus the desktop / Android / iOS wrappers and the ROM tools) goes in the app as game/
+          SRC="${PROJECT_DIR}/.."
+          DST="${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}/game"
+          mkdir -p "$DST"
+          rsync -a --delete --exclude android --exclude desktop --exclude ios --exclude tools \
+            --exclude '*.md' --exclude sw.js --exclude '.*' "$SRC/" "$DST/"
