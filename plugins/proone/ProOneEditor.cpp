@@ -246,7 +246,7 @@ ProOneEditor::ProOneEditor(ProOneProcessor& p) : AudioProcessorEditor(p), proc(p
     content.addAndMakeVisible(bpmLabel); bpmLabel.setBounds(820, Y, 200, 34);
     prevB.onClick = [this] { proc.setCurrentProgram((proc.getCurrentProgram() - 1 + kPresets) % kPresets); };
     nextB.onClick = [this] { proc.setCurrentProgram((proc.getCurrentProgram() + 1) % kPresets); };
-    playB.setClickingTogglesState(true); playB.onClick = [this] { proc.running = playB.getToggleState(); playB.setButtonText(playB.getToggleState() ? "Stop" : "Play"); };
+    playB.setClickingTogglesState(true); playB.onClick = [this] { proc.running = playB.getToggleState(); playB.setButtonText(playB.getToggleState() ? "Stop" : "Play"); if (!playB.getToggleState()) proc.panic(); };
     panicB.onClick = [this] { proc.panic(); };
     const char* tabNames[4] = {"Presets", "Sequencer", "FX & Mixer", "MIDI & Settings"};
     for (int t = 0; t < 4; ++t) {

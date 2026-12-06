@@ -127,14 +127,15 @@ const LIST = [
 
 /* famous-style user presets: sounds in the manner of records and players known for the Pro-One and its era */
 const STYLE = [
+  // Latch is on in both Jam On It presets: one tap starts the loop and it keeps going after you let go (Panic or Stop ends it).
   // measured from the record (Jam On It, Bonus Beats and Sample Elements): a saw through a gently swept filter, instant attack,
   // notes cut after about three 16ths, the whole thing 12 cents flat, 115.7 BPM; the line repeats every 32 steps
   ['Jam On It Bass', 'Electro', R(saw, {aOct: 2, mixA: 1, mixB: 0, cut: .331, res: .116, fenv: .159, fkbd: .276, fD: .73, fS: .011, aA: 0, aD: .648, aS: .022, aR: .503,
-      glide: 0, retrig: true, tune: .44, drift: .1, seq: 0, seqRec: 1, clock: 1, clkDiv: 2, bpm: 115.7, swing: 0, gateLen: .2, accAmt: 1, velAmp: 1, synRev: 0, synDly: 0}),
+      glide: 0, retrig: true, tune: .44, drift: .1, seq: 0, seqRec: 1, clock: 1, clkDiv: 2, bpm: 115.7, swing: 0, gateLen: .2, accAmt: 1, velAmp: 1, synRev: 0, synDly: 0, latch: 1}),
     {bpm: 115.7, seq: ['!A1 A1 !A1 !A2 A#2 !A1~ A1 !B1~ B1 !C#2~ C#2~ C#2 . !E2~ E2~ E2 . !C#2~ C#2~ C#2 . !B1~ B1~ B1 . . . . . . . .', '']}],
   // the square-wave line from Sample Elements: resonant square, short decay, quarter-note ping-pong echo about 20 dB down
   ['Jam On It 303 Line', 'Electro', R(sq, {aOct: 2, aPW: .514, mixA: 1, mixB: 0, cut: .555, res: .728, fenv: .595, fkbd: .159, fD: .459, fS: .246, aA: 0, aD: .315, aS: .445, aR: .31,
-      glide: 0, retrig: true, tune: .5, drift: .1, seq: 0, seqRec: 1, clock: 1, clkDiv: 2, bpm: 115.7, gateLen: .338, synRev: 0,
+      glide: 0, retrig: true, tune: .5, drift: .1, seq: 0, seqRec: 1, clock: 1, clkDiv: 2, bpm: 115.7, gateLen: .338, synRev: 0, latch: 1,
       synDly: .15, dlyRet: .5, dlySync: 1, dlyDiv: 7, dlyPing: true, dlyFb: .1, dlyHi: .768, dlyMod: 0, dlyLo: .1, dlyDuck: 0, dlyRev: 0}),
     {bpm: 115.7, seq: ['E4 C#4 C#4 E4 C#4 E3 E3 E4 C#3 C#3 E3 E4 E4 E4 C#4 C#4 . . . . . . . . . . . . . . . .', '']}],
   ['Computer Age Sync (style)', 'Electro', R(saw, bsaw, {sync: true, aOct: 2, aFreq: .55, bOct: 1, mixA: .9, mixB: .3, cut: .3, res: .35, fenv: .55, fD: .3, fS: .1, aD: .45, aS: .6, feAmt: .55, feWh: false, toAF: 'dir', seq: 0, seqRec: 1, clock: 1, clkDiv: 2, bpm: 112}),

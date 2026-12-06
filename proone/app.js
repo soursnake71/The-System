@@ -37,6 +37,7 @@ const SWITCHES = [['feWh', 229, 128], ['obWh', 229, 262], ['lfoWh', 229, 393], [
   ['glAuto', 962, 262], ['lfoSaw', 447, 392], ['lfoTri', 490, 392], ['lfoSq', 533, 392], ['seq', 612, 392], ['seqRec', 675, 392], ['arp', 758, 392],
   ['retrig', 847, 392], ['repeat', 905, 392], ['drone', 962, 392]];
 const face = $('#face'), tip = $('#tip'), ui = {};
+face.addEventListener('contextmenu', e => e.preventDefault());
 const angle = i => { const d = PARAMS[i], v = S.p[i]; if (d[5] === 4) return -60 + v * 40; return -135 + 270 * (v - d[3]) / (d[4] - d[3]); };
 
 function dragValue(el, i, {onTip, vertical = true, sens = 1} = {}){
@@ -349,7 +350,7 @@ $('#seqApply').onclick = () => { try { const st = parseSeq($('#seqText').value).
 function stepSet(n){ if (S.sel < 0) return false; const s = S.seqs[S.slot]; if (!s[S.sel]) return false; s[S.sel].n = n; S.sel = (S.sel + 1) % s.length; pushSeq(); return true; }
 
 /* ---------------- transport ---------------- */
-function togglePlay(){ S.playing = !S.playing; post({t: 'run', on: S.playing}); $('#play').classList.toggle('on', S.playing); $('#play').textContent = S.playing ? '■ Stop' : '▶ Play';
+function togglePlay(){ S.playing = !S.playing; post({t: 'run', on: S.playing}); if (!S.playing) post({t: 'panic'}); $('#play').classList.toggle('on', S.playing); $('#play').textContent = S.playing ? '■ Stop' : '▶ Play';
   if (S.playing && !(S.p[P.seq] !== 1 && S.p[P.seqRec] === 1) && S.p[P.arp] === 1) toast('Turn a sequence (SEQ 1 / 2, Play) or the arpeggiator on');
   if ($('#clockOut').checked) midiOut([S.playing ? 0xfa : 0xfc]); }
 $('#play').onclick = togglePlay;
