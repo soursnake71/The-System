@@ -199,7 +199,7 @@ addEventListener('keydown', (e) => {
   if (current === 'pause') resume();
   else if (current === 'settings' || current === 'help') { sfx('uiBack'); show(back); }
 });
-// the Android app: its Back button, and pausing when the app goes to the background
+// the Android and iPhone apps: Android's Back button, and pausing when the app goes to the background
 addEventListener('ds-pause', () => pause());
 addEventListener('ds-back', () => {
   if (hud.modalOpen) dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape' }));
@@ -209,7 +209,7 @@ addEventListener('ds-back', () => {
   else pause();
 });
 // no controller on a phone or TV: say how to play
-if (/Android/.test(navigator.userAgent)) {
+if (/Android|iPhone|iPad|DragonstomperiOS/.test(navigator.userAgent)) {
   const hint = () => {
     const pads = navigator.getGamepads ? [...navigator.getGamepads()].filter(Boolean) : [];
     document.querySelector('#title .foot').textContent = pads.length ? 'Controller connected · press A / ✕ to start'

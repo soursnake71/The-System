@@ -1,7 +1,7 @@
-# Builds Dragonstomper for Windows (Electron installer) and Android (APK).
+# Builds Dragonstomper for Windows (Electron installer), Android (APK) and iPhone / iPad (unsigned .ipa).
 # Pull requests get it as a downloadable artifact; pushes to main also attach it to the
 # "dragonstomper-latest" release.
-name: Dragonstomper Windows + Android
+name: Dragonstomper Windows + Android + iPhone
 on:
   push:
     branches: [main]
@@ -62,3 +62,33 @@ jobs:
         run: |
           gh release view dragonstomper-latest >/dev/null 2>&1 || gh release create dragonstomper-latest --title "Dragonstomper (latest)" --notes "Windows: Dragonstomper-Setup.exe. Android: Dragonstomper.apk (needs an Xbox or PlayStation controller)."
           gh release upload dragonstomper-latest Dragonstomper.apk --clobber
+
+  # The iPhone / iPad app (offline, played with a controller); unsigned, so AltStore or Sideloadly
+  # signs it with your own Apple ID when it installs
+  ipa:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Project
+        run: brew install xcodegen && cd dragonstomper/ios && xcodegen generate
+      - name: Build
+        run: |
+          cd dragonstomper/ios
+          xcodebuild -project Dragonstomper.xcodeproj -scheme Dragonstomper -configuration Release -sdk iphoneos -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build | tail -20
+          test -f build/Build/Products/Release-iphoneos/Dragonstomper.app/game/index.html
+      - name: Package
+        run: |
+          cd dragonstomper/ios
+          rm -rf Payload && mkdir Payload
+          cp -R build/Build/Products/Release-iphoneos/Dragonstomper.app Payload/
+          zip -qr -y ../../Dragonstomper.ipa Payload
+          ls -la ../../Dragonstomper.ipa
+      - uses: actions/upload-artifact@v4
+        with: {name: Dragonstomper-iPhone, path: Dragonstomper.ipa, compression-level: 0}
+      - name: Publish
+        if: github.event_name != 'pull_request'
+        env: {GH_TOKEN: '${{ github.token }}'}
+        run: |
+          gh release view dragonstomper-latest >/dev/null 2>&1 || gh release create dragonstomper-latest --title "Dragonstomper (latest)" --notes "Windows: Dragonstomper-Setup.exe. Android: Dragonstomper.apk. iPhone / iPad: Dragonstomper.ipa (install with AltStore or Sideloadly). Phones need an Xbox or PlayStation controller."
+          gh release upload dragonstomper-latest Dragonstomper.ipa --clobber

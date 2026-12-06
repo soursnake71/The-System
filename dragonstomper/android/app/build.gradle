@@ -19,7 +19,7 @@ dependencies { implementation 'androidx.webkit:webkit:1.12.1' }
 
 // copy the game (minus the desktop/Android wrappers and the ROM tools) into the APK's assets
 tasks.register('stageGame', Sync) {
-  from(rootProject.file('..')) { exclude 'android/**', 'desktop/**', 'tools/**', '**/*.md', 'sw.js' }
+  from(rootProject.file('..')) { exclude 'android/**', 'ios/**', 'desktop/**', 'tools/**', '**/*.md', 'sw.js' }
   into "$buildDir/gameAssets/game"
 }
 preBuild.dependsOn stageGame

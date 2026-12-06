@@ -1,0 +1,5 @@
+Dragonstomper.xcodeproj/
+Dragonstomper/Info.plist
+build/
+*.ipa
+Payload/

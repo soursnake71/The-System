@@ -59,10 +59,12 @@ function panner(x = 0) { const p = ac.createStereoPanner(); p.pan.value = x; ret
 const R = (a, b) => a + Math.random() * (b - a);
 
 const buffers = {};
+const decode = (url) => fetch(url).then(r => r.ok ? r.arrayBuffer() : Promise.reject()).then(b => new Promise((ok, no) => ac.decodeAudioData(b, ok, no)));
 function loadSamples() {
   for (const [name, list] of Object.entries(SAMPLES)) {
     buffers[name] = [];
-    for (const f of list) fetch(`assets/sfx/${f}.ogg`).then(r => r.ok ? r.arrayBuffer() : Promise.reject()).then(b => ac.decodeAudioData(b)).then(buf => buffers[name].push(buf)).catch(() => {});
+    // Ogg Vorbis first; browsers that can't decode it (older iPhones and iPads) get the AAC copy
+    for (const f of list) decode(`assets/sfx/${f}.ogg`).catch(() => decode(`assets/sfx/${f}.m4a`)).then(buf => buffers[name].push(buf)).catch(() => {});
   }
 }
 const SAMPLE_VOL = { step: 0.35, stepStone: 0.4, stepCave: 0.45, stepWood: 0.4, land: 0.7, clang: 0.8, block: 0.9, hitFlesh: 0.9, hitShell: 0.8, rock: 0.8, coin: 0.7, door: 0.8, chain: 0.7, item: 0.7, bell: 0.35, trap: 0.8, ui: 0.35, draw: 0.8, sheathe: 0.8 };
