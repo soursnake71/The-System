@@ -9,7 +9,7 @@
 - The user's phone is a Samsung Galaxy S23: nothing scrolls (see the TOM rule below, it applies to every app).
 
 ## Sequential Tom (`tom/`, `plugins/tom/`, the `tom` Android flavor)
-- Every build is delivered as the full package: **APK, VST3 (Windows / Mac / Linux), Windows installer, source code**.
+- Every build is delivered as the full package: **APK, VST3 (Windows / Linux; no Mac, the user doesn't want it), Windows installer, source code**.
   `.github/workflows/tom-release.yml` builds them all and attaches them to the `tom-latest` release, together with
   `Sequential-Tom-source.zip` and `Sequential-Tom-package.zip` (all of them in one). After a change, wait for that run and send
   the user the package (or all four parts), never just one of them.
