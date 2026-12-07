@@ -39,11 +39,11 @@ import java.util.Map;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
-/** TOM 420 with the web app bundled inside (assets/tom), so it runs offline with no website.
+/** Sequential Tom with the web app bundled inside (assets/tom), so it runs offline with no website.
  *  Android's WebView has no Web MIDI and no downloads, so this activity supplies them:
  *  - AndroidMidi: USB / Bluetooth MIDI through android.media.midi, shaped like Web MIDI by the shim in tom/app.js
  *    (SysEx included, for data dumps),
- *  - AndroidTom.save: exports (WAV, MIDI files, cart images, projects, .syx) go to Downloads/TOM 420,
+ *  - AndroidTom.save: exports (WAV, MIDI files, cart images, projects, .syx) go to Downloads/Sequential Tom,
  *  - the file chooser takes several files at once, so a cart's chip dumps or a folder of samples import together. */
 public class TomActivity extends Activity {
   static final String HOME = "https://appassets.androidplatform.net/assets/tom/index.html";
@@ -119,12 +119,12 @@ public class TomActivity extends Activity {
           ContentValues v = new ContentValues();
           v.put(MediaStore.Downloads.DISPLAY_NAME, safe);
           v.put(MediaStore.Downloads.MIME_TYPE, mime);
-          v.put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/TOM 420");
+          v.put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/Sequential Tom");
           Uri u = getContentResolver().insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, v);
           try (OutputStream o = getContentResolver().openOutputStream(u)) { o.write(data); }
-          return "Download/TOM 420/" + safe;
+          return "Download/Sequential Tom/" + safe;
         }
-        File dir = new File(getExternalFilesDir(Environment.DIRECTORY_MUSIC), "TOM 420");
+        File dir = new File(getExternalFilesDir(Environment.DIRECTORY_MUSIC), "Sequential Tom");
         dir.mkdirs();
         File f = new File(dir, safe);
         try (FileOutputStream o = new FileOutputStream(f)) { o.write(data); }

@@ -63,7 +63,7 @@ tasks.register('copyTwelveWeb', Copy) {
 android.sourceSets.twelve.assets.srcDirs += [twelveAssets]
 tasks.matching { it.name.startsWith('merge') && it.name.contains('Twelve') && it.name.endsWith('Assets') }.configureEach { dependsOn 'copyTwelveWeb' }
 
-// TOM 420 carries its web app the same way: ../tom (the app's files, without the notes) into assets/tom
+// Sequential Tom carries its web app the same way: ../tom (the app's files, without the notes) into assets/tom
 def tomAssets = layout.buildDirectory.dir('tomAssets')
 tasks.register('copyTomWeb', Copy) {
   from('../../tom') { exclude '*.md', 'tools/**' }

@@ -1,4 +1,4 @@
-// Omega TOM window: the TOM faceplate (pads, Start/Stop, Cartridge, Reverse, Pattern / Song / Control, keypad,
+// Sequential Tom window: the TOM faceplate (pads, Start/Stop, Cartridge, Reverse, Pattern / Song / Control, keypad,
 // Tempo, the 2-digit display with the firmware's 7-segment font, Master Volume) above tabs for the kit, the effects,
 // the sequencer and the cartridges.
 #pragma once

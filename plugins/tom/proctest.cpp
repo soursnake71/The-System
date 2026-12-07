@@ -1,5 +1,5 @@
 // tom_proc_test <roms.zip|cart.bin> <sample.wav|none> <outdir>
-// Drives the Omega TOM processor directly: import carts and a sample, play MIDI with the firmware note map, run the
+// Drives the Sequential Tom processor directly: import carts and a sample, play MIDI with the firmware note map, run the
 // pattern sequencer on its own clock and against a host transport, and round-trip the state (ROMs included).
 // Writes <outdir>/tom_state.bin for the VST3 host test.
 #include "TomPlugin.h"

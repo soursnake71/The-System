@@ -1,4 +1,4 @@
-/* TOM 420: faceplate, sequencer (24 PPQ, as the TOM's firmware runs), song mode, MIDI, file I/O. */
+/* Sequential Tom: faceplate, sequencer (24 PPQ, as the TOM's firmware runs), song mode, MIDI, file I/O. */
 (() => {
 'use strict';
 const $ = s => document.querySelector(s), h = (tag, attrs = {}, ...kids) => { const e = document.createElement(tag);
@@ -749,7 +749,7 @@ document.addEventListener('keydown', e => {
 function download(name, data, type){
   const blob = new Blob([data], {type});
   if (window.AndroidTom){
-    // the Android app has no browser downloads: hand the file over, it goes to Downloads/TOM 420
+    // the Android app has no browser downloads: hand the file over, it goes to Downloads/Sequential Tom
     const r = new FileReader(); r.onload = () => { const where = AndroidTom.save(String(r.result).split(',')[1], name, type || 'application/octet-stream'); toast(where.startsWith('error') ? 'Save failed: ' + where.slice(7) : 'Saved to ' + where, 4000); }; r.readAsDataURL(blob); return;
   }
   const a = h('a', {href:URL.createObjectURL(blob), download:name}); document.body.append(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 2000); }

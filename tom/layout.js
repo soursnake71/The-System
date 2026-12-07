@@ -1,4 +1,4 @@
-/* TOM 420 layout: nothing ever scrolls (the rule for the S23, 780 x 360 / 360 x 780). Every box is placed here.
+/* Sequential Tom layout: nothing ever scrolls (the rule for the S23, 780 x 360 / 360 x 780). Every box is placed here.
    Landscape: the rail of keys down the left; beside it the TOM (with the info strip) or one page.
    Portrait: the TOM across the top, the info strip, the rail as rows under it, then the page or the big pads.
    FOLD: only the TOM, fitted to the screen.

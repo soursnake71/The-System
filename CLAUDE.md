@@ -8,10 +8,10 @@
   `Faceplate::warp` in `plugins/tom/TomEditor.h`). Check the result by eye before shipping it.
 - The user's phone is a Samsung Galaxy S23: nothing scrolls (see the TOM rule below, it applies to every app).
 
-## TOM 420 (`tom/`, `plugins/tom/`, the `tom` Android flavor)
+## Sequential Tom (`tom/`, `plugins/tom/`, the `tom` Android flavor)
 - Every build is delivered as the full package: **APK, VST3 (Windows / Mac / Linux), Windows installer, source code**.
   `.github/workflows/tom-release.yml` builds them all and attaches them to the `tom-latest` release, together with
-  `TOM-420-source.zip` and `TOM-420-package.zip` (all of them in one). After a change, wait for that run and send
+  `Sequential-Tom-source.zip` and `Sequential-Tom-package.zip` (all of them in one). After a change, wait for that run and send
   the user the package (or all four parts), never just one of them.
 - The user's phone is a Samsung Galaxy S23 (screen 2340 x 1080, CSS 780 x 360 landscape / 360 x 780 portrait, DPR 3).
   Rule: **no scrolling**. Every view of the app has to fit that screen in both orientations; what doesn't fit goes on

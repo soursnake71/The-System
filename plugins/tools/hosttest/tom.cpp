@@ -1,10 +1,10 @@
-// Headless check of Omega TOM: load the .vst3 like a DAW, restore a state that carries the carts (written by
+// Headless check of Sequential Tom: load the .vst3 like a DAW, restore a state that carries the carts (written by
 // tom_proc_test), play the firmware's MIDI notes, round-trip the state and open the window (saved as a picture).
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <juce_audio_formats/juce_audio_formats.h>
 #include <juce_gui_basics/juce_gui_basics.h>
 
-// usage: tom_host_test <Omega TOM.vst3> <tom_state.bin> <outdir>
+// usage: tom_host_test <Sequential Tom.vst3> <tom_state.bin> <outdir>
 int main(int argc, char** argv) {
     juce::ScopedJuceInitialiser_GUI gui;
     if (argc < 4) return 2;

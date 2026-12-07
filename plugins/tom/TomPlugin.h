@@ -1,4 +1,4 @@
-// Omega TOM: the Sequential Circuits TOM model (tom/ in the app) as a VST3 / AU instrument and a standalone app.
+// Sequential Tom: the Sequential Circuits TOM model (tom/ in the app) as a VST3 / AU instrument and a standalone app.
 // Sounds come only from cartridge ROM data (imported carts, chip dumps, banks, HEX, raw dumps; sampled audio is
 // converted into real cart images first). MIDI plays the pads with the firmware's note map; the app's patterns and
 // songs play in sync with the host (or on the plugin's own clock when the host is stopped or it runs standalone).

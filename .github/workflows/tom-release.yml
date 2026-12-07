@@ -1,7 +1,7 @@
-# TOM 420: the Omega TOM plugin (VST3, AU on Mac, standalone app) for Windows, macOS and Linux, and the Android APK,
+# Sequential Tom: the Sequential Tom plugin (VST3, AU on Mac, standalone app) for Windows, macOS and Linux, and the Android APK,
 # all attached to the "tom-latest" release. Runs on main and on claude/* and ccr-* branches so builds can be tried before merging.
 # No ROMs are built in: the plugin and the app play only the cartridges and samples you import.
-name: TOM 420 release
+name: Sequential Tom release
 on:
   push:
     branches: [main, 'claude/**', 'ccr-**']
@@ -43,31 +43,31 @@ jobs:
           xvfb-run -a "$(find build -name tom_proc_test -type f -perm -u+x | head -1)" "$RUNNER_TEMP/fixture.bin" none "$RUNNER_TEMP"
           cmake -S plugins/tools/hosttest -B hostbuild -DCMAKE_BUILD_TYPE=Release -DJUCE_DIR="$PWD/build/_deps/juce-src"
           cmake --build hostbuild --parallel 4 --target tom_host_test
-          xvfb-run -a "$(find hostbuild -name tom_host_test -type f -perm -u+x | head -1)" "build/OmegaTom_artefacts/Release/VST3/Omega TOM.vst3" "$RUNNER_TEMP/tom_state.bin" "$RUNNER_TEMP"
+          xvfb-run -a "$(find hostbuild -name tom_host_test -type f -perm -u+x | head -1)" "build/OmegaTom_artefacts/Release/VST3/Sequential Tom.vst3" "$RUNNER_TEMP/tom_state.bin" "$RUNNER_TEMP"
       - name: Collect
         shell: bash
         run: |
           mkdir -p out
           find build -path '*Release/VST3/*.vst3' -prune -exec cp -R {} out/ \;
-          find build -path '*Release/Standalone/*' -prune \( -name 'Omega TOM' -o -name 'Omega TOM.exe' -o -name 'Omega TOM.app' \) -exec cp -R {} out/ \;
+          find build -path '*Release/Standalone/*' -prune \( -name 'Sequential Tom' -o -name 'Sequential Tom.exe' -o -name 'Sequential Tom.app' \) -exec cp -R {} out/ \;
           if [ "$RUNNER_OS" = macOS ]; then
             find build -path '*Release/AU/*.component' -prune -exec cp -R {} out/ \;
             for b in out/*; do codesign --force --deep -s - "$b"; done
           fi
           ls -la out
-          cd out && 7z a -tzip "../Omega-TOM-${{ matrix.name }}.zip" . >/dev/null
+          cd out && 7z a -tzip "../Sequential-Tom-${{ matrix.name }}.zip" . >/dev/null
       - name: Windows installer
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
           & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" "/DBuildDir=$PWD\out" "/DAppVer=$env:VERSION" /O"$PWD" plugins\installer\tom.iss
-          Get-ChildItem Omega-TOM-Setup-Windows.exe
+          Get-ChildItem Sequential-Tom-Setup-Windows.exe
       - uses: actions/upload-artifact@v4
         with:
           name: 'tom-${{ matrix.name }}'
           path: |
-            Omega-TOM-${{ matrix.name }}.zip
-            Omega-TOM-Setup-Windows.exe
+            Sequential-Tom-${{ matrix.name }}.zip
+            Sequential-Tom-Setup-Windows.exe
           if-no-files-found: error
   apk:
     runs-on: ubuntu-latest
@@ -82,9 +82,9 @@ jobs:
           export ANDROID_HOME="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
           echo "sdk.dir=$ANDROID_HOME" > android/local.properties
           gradle -p android assembleTomDebug --no-daemon
-          cp android/app/build/outputs/apk/tom/debug/app-tom-debug.apk tom-420.apk
+          cp android/app/build/outputs/apk/tom/debug/app-tom-debug.apk sequential-tom.apk
       - uses: actions/upload-artifact@v4
-        with: {name: tom-Android, path: tom-420.apk, if-no-files-found: error}
+        with: {name: tom-Android, path: sequential-tom.apk, if-no-files-found: error}
   publish:
     needs: [plugins, apk]
     # publish whatever built: one runner that fails shouldn't hold back the others
@@ -97,24 +97,27 @@ jobs:
       # every build ships as one package: APK, VST3 (Windows / Mac / Linux), Windows installer and the source
       - name: Source code and the build package
         run: |
-          git archive --format=zip --prefix=TOM-420-source/ -o dl/TOM-420-source.zip HEAD tom plugins android .github/workflows/tom-release.yml README.md .gitignore
-          mkdir -p pkg/TOM-420-$VERSION
-          cp dl/* pkg/TOM-420-$VERSION/
-          printf 'TOM 420 %s (%s)\n\ntom-420.apk                  Android app\nOmega-TOM-Setup-Windows.exe  Windows installer (VST3 + standalone app)\nOmega-TOM-Windows.zip        VST3 + standalone, Windows\nOmega-TOM-Mac.zip            VST3 + AU + standalone, Mac\nOmega-TOM-Linux.zip          VST3 + standalone, Linux\nTOM-420-source.zip           source code (no ROMs)\n' "$VERSION" "${GITHUB_SHA::7}" > pkg/TOM-420-$VERSION/README.txt
-          for f in tom-420.apk Omega-TOM-Setup-Windows.exe Omega-TOM-Windows.zip Omega-TOM-Mac.zip Omega-TOM-Linux.zip TOM-420-source.zip; do [ -f "pkg/TOM-420-$VERSION/$f" ] || echo "::warning::$f is missing from this build"; done
-          (cd pkg && zip -qr ../dl/TOM-420-package.zip TOM-420-$VERSION)
+          git archive --format=zip --prefix=Sequential-Tom-source/ -o dl/Sequential-Tom-source.zip HEAD tom plugins android .github/workflows/tom-release.yml README.md .gitignore
+          mkdir -p pkg/Sequential-Tom-$VERSION
+          cp dl/* pkg/Sequential-Tom-$VERSION/
+          printf 'Sequential Tom %s (%s)\n\nsequential-tom.apk                  Android app\nSequential-Tom-Setup-Windows.exe  Windows installer (VST3 + standalone app)\nSequential-Tom-Windows.zip        VST3 + standalone, Windows\nSequential-Tom-Mac.zip            VST3 + AU + standalone, Mac\nSequential-Tom-Linux.zip          VST3 + standalone, Linux\nSequential-Tom-source.zip           source code (no ROMs)\n' "$VERSION" "${GITHUB_SHA::7}" > pkg/Sequential-Tom-$VERSION/README.txt
+          for f in sequential-tom.apk Sequential-Tom-Setup-Windows.exe Sequential-Tom-Windows.zip Sequential-Tom-Mac.zip Sequential-Tom-Linux.zip Sequential-Tom-source.zip; do [ -f "pkg/Sequential-Tom-$VERSION/$f" ] || echo "::warning::$f is missing from this build"; done
+          (cd pkg && zip -qr ../dl/Sequential-Tom-package.zip Sequential-Tom-$VERSION)
           ls -la dl
       - name: Release
         env: {GH_TOKEN: '${{ github.token }}', GH_REPO: '${{ github.repository }}'}
         run: |
           ls -la dl
-          notes="TOM 420 $VERSION (from ${GITHUB_REF_NAME}, ${GITHUB_SHA::7}). No sounds are built in: import your TOM cartridges (the TOM v1.6 zip, TOM16.bin, cart or chip dumps, Intel HEX) or samples.
+          notes="Sequential Tom $VERSION (from ${GITHUB_REF_NAME}, ${GITHUB_SHA::7}). No sounds are built in: import your TOM cartridges (the TOM v1.6 zip, TOM16.bin, cart or chip dumps, Intel HEX) or samples.
 
-          - Android: open tom-420.apk on the phone and allow installing from your browser or files app. Works offline; USB / Bluetooth MIDI; exports go to Download/TOM 420.
-          - Windows: Omega-TOM-Setup-Windows.exe installs the VST3 into C:\\Program Files\\Common Files\\VST3 and the standalone app (Windows may warn about an unknown publisher: More info > Run anyway). Or unzip Omega-TOM-Windows.zip and copy 'Omega TOM.vst3' yourself.
-          - Mac: unzip Omega-TOM-Mac.zip, copy 'Omega TOM.vst3' to /Library/Audio/Plug-Ins/VST3 and 'Omega TOM.component' to /Library/Audio/Plug-Ins/Components. If the DAW refuses it: xattr -cr /Library/Audio/Plug-Ins/VST3/Omega*
-          - Linux: unzip Omega-TOM-Linux.zip, copy 'Omega TOM.vst3' into ~/.vst3.
-          - Everything in one: TOM-420-package.zip (APK, VST3 for Windows / Mac / Linux, Windows installer, source). Source alone: TOM-420-source.zip."
-          gh release view tom-latest >/dev/null 2>&1 || gh release create tom-latest --title "TOM 420 (latest)" --notes "$notes" --target "$GITHUB_SHA"
-          gh release edit tom-latest --notes "$notes"
+          - Android: open sequential-tom.apk on the phone and allow installing from your browser or files app. Works offline; USB / Bluetooth MIDI; exports go to Download/Sequential Tom.
+          - Windows: Sequential-Tom-Setup-Windows.exe installs the VST3 into C:\\Program Files\\Common Files\\VST3 and the standalone app (Windows may warn about an unknown publisher: More info > Run anyway). Or unzip Sequential-Tom-Windows.zip and copy 'Sequential Tom.vst3' yourself.
+          - Mac: unzip Sequential-Tom-Mac.zip, copy 'Sequential Tom.vst3' to /Library/Audio/Plug-Ins/VST3 and 'Sequential Tom.component' to /Library/Audio/Plug-Ins/Components. If the DAW refuses it: xattr -cr /Library/Audio/Plug-Ins/VST3/Omega*
+          - Linux: unzip Sequential-Tom-Linux.zip, copy 'Sequential Tom.vst3' into ~/.vst3.
+          - Everything in one: Sequential-Tom-package.zip (APK, VST3 for Windows / Mac / Linux, Windows installer, source). Source alone: Sequential-Tom-source.zip."
+          gh release view tom-latest >/dev/null 2>&1 || gh release create tom-latest --title "Sequential Tom (latest)" --notes "$notes" --target "$GITHUB_SHA"
+          gh release edit tom-latest --title "Sequential Tom (latest)" --notes "$notes"
+          # drop assets this build doesn't make (files from older builds or names)
+          gh api "repos/$GITHUB_REPOSITORY/releases/tags/tom-latest" --jq '.assets[] | "\(.id) \(.name)"' | while read -r id name; do
+            [ -f "dl/$name" ] || gh api -X DELETE "repos/$GITHUB_REPOSITORY/releases/assets/$id"; done
           gh release upload tom-latest dl/* --clobber

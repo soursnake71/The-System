@@ -1,4 +1,4 @@
-// TOM 420 engine: a line-for-line C++ port of tom/worklet.js (the web app's AudioWorklet), no JUCE.
+// Sequential Tom engine: a line-for-line C++ port of tom/worklet.js (the web app's AudioWorklet), no JUCE.
 // Per hit: cart ROM byte -> AM6070 companding DAC -> band-limited zero-order hold at the voice clock -> VCA (firmware
 // level table) -> L / C / R pan -> mix bus -> output filter, coupling cap, op-amp soft clip -> + REV7 / TC 2290 returns
 // -> master. Arrays the JS keeps in Float32Array are float here, everything else double, so the two render the same.
